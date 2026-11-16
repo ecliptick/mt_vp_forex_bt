@@ -74,7 +74,7 @@ With a wide swing cap the target is rarely hit and contra-close netting dominate
 
 Mostly inactive, still live: `tp_zone_mult_fallback` (only bites well below 200), `sl_min_usd` (only above ~$1).
 
-## Whitelist refit (ported from `C:\codingvg_book`)
+## Whitelist refit (ported from `C:\coding\fvg_book`)
 
 `python -m runtime.whitelist.shadow --out shadow.csv` (whitelist off, `max_same_dir_open=0`, `--set knob=value` for a cell), then
 `python -m runtime.whitelist.refit shadow.csv --out keys.json` (`--min-n 20`). Prints walk-forward, no whitelist, the trades the walk-forward rejected
