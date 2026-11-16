@@ -23,7 +23,7 @@ Data: `C:\coding\ict_tier_v2\data\XAUUSD_S1_1y.parquet` (1s bars).
 * Entries are resting **limit orders** filled on touch, at the limit price.
 * Exits book at the **SL/TP level exactly**, including when a bar gaps through it. No slippage, no overshoot.
 * A bar touching both SL and TP: the stop wins.
-* No fees: no commission, no spread. Net P&L = gross P&L.
+* Cost: `SPREAD_USD = 0.40` round trip per oz, charged on every closed trade and contra-close leg pro rata by size (engine `spread_usd`). Net = gross − cost.
 * Timestamps are int64 epoch **nanoseconds** (`bt._engine.timebase.to_ns_arr`).
 
 ## Rules
@@ -45,11 +45,14 @@ Data: `C:\coding\ict_tier_v2\data\XAUUSD_S1_1y.parquet` (1s bars).
 | stop | `sl_mode=hvn_lvn`, `sl_nth_hvn_n=1`, `sl_min_usd=0.94`, `sl_max_usd=15.0`, `sl_zone_mult=40` |
 | target | `tp_mode=hvn_single`, `nth_hvn_n=3`, `tp_zone_mult_fallback=200`, `swing_cap_pct=3.0`, rolling p95 cap on, `max_hold_secs=0` (lifespan off; contra-close keeps open trades low) |
 | trail | shorts: `trail_mode=combined`, k=2, activation=1×ATR1m, giveback=0.5 · longs: `trail_long_mode=giveback`, on at $10 profit, gives back 25% · `trail_sides=both` |
-| gates | `vol_state_min_range_norm=1.0`, `vol_state_min_expand_prev_day=1.0`, 63-key `structure_seq_whitelist` (refit on causal breaks, full corpus, in-sample) |
+| gates | `vol_state_min_range_norm=1.0`, `vol_state_min_expand_prev_day=1.0`, 38-key `structure_seq_whitelist` (weekly-refit rule: every `side|5 breaks` key with EV > 0 and ≥ 20 trades on the uncapped shadow, fit to 2026-07-15), `structure_gate` off |
+| cost | `spread_usd=0.40` per oz round trip |
 | book | `trade_sides=both`, `conflict_policy=stack`, `max_same_dir_open=20`, `contra_close=True`, `contra_close_distance_usd=5.0` |
 | detector | `fvg_min_zone_usd=0.30`, 60s resample, `structure_pivot_len=9`, `vp_rows=200` |
 
-Baseline, full corpus 2024-01-01 → 2026-07-16 (look-ahead-free engine, 2026-11-06): 20,546 trades, EV $0.783, net $16,091.98, max DD $984, Sharpe 2.97 (daily MTM). Contra-close legs: 3,013. Open-trade counts not re-measured. Holdout (whitelist fit on 2024 only, scored 2025-01 → 2026-07): net $4,513 vs $4,060 with no whitelist and $9,530 for the in-sample list.
+Baseline, full corpus 2024-01-01 → 2026-07-16, after $0.40 spread (2026-11-16): 11,770 trades, EV $0.913, net $10,748.68, max DD $929, Sharpe 2.22 (daily MTM). Contra-close legs: 657. **In-sample** (the list is fit on the same corpus).
+Honest number, weekly walk-forward (refit each Monday on trades closed before it, scored 2024-04 → 2026-07, cap replayed on the uncapped shadow): 11,971 trades, EV $0.24, net $2,821, max DD $2,648, Sharpe 0.80. Trades the refit rejected: −$11,215. No whitelist: −$8,223.
+Rejected after cost: ATR-scaled SL ceiling (`sl_max_atr_mult` 6–20; 15× +$365 net but DD +43%, Sharpe 1.36 vs 1.61), structure gate without whitelist (−$2,421).
 
 ## Metrics and ranking
 
@@ -70,3 +73,10 @@ With a wide swing cap the target is rarely hit and contra-close netting dominate
 `sl_buffer_usd`, `poc_buffer_usd`, `tp_hvn_proxy_frac`, `tp_p95_mult`, `sl_scale_min/max`, `tp_scale_min/max`, and the config constants `PARTIAL_CLOSE_PCT`, `TP2_*`. They had no effect on the canonical recipe; the canonical result is unchanged without them.
 
 Mostly inactive, still live: `tp_zone_mult_fallback` (only bites well below 200), `sl_min_usd` (only above ~$1).
+
+## Whitelist refit (ported from `C:\codingvg_book`)
+
+`python -m runtime.whitelist.shadow --out shadow.csv` (whitelist off, `max_same_dir_open=0`, `--set knob=value` for a cell), then
+`python -m runtime.whitelist.refit shadow.csv --out keys.json` (`--min-n 20`). Prints walk-forward, no whitelist, the trades the walk-forward rejected
+(negative net = the filter removes losers, not just trades) and the in-sample list. Judge on the walk-forward. Contra-close couples trades, so the cap replay is approximate here.
+To test an exit knob with the whitelist on: one shadow run per value, refit each.
