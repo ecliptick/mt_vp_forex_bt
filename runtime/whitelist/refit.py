@@ -28,6 +28,20 @@ def stats(x: pd.DataFrame) -> str:
             f'sharpe={d.mean() / d.std() * np.sqrt(365):.2f} quarters={q}')
 
 
+def merge_legs(T: pd.DataFrame) -> pd.DataFrame:
+    """One row per entry: contra-close splits a trade into partial-close legs, which must not count as separate trades."""
+    T = T.fillna({'msig': ''}) if 'msig' in T.columns else T
+    return T.groupby(['entry_ns', 'd', 'entry', 'sig'] + (['msig'] if 'msig' in T.columns else []), as_index=False).agg(exit_ns=('exit_ns', 'max'), net=('net', 'sum')).sort_values('entry_ns')
+
+
+def weekly_schedule(T: pd.DataFrame, start: str, end: str, min_n: int = 20, top: int = 0) -> tuple[list[int], list[list[str]]]:
+    """Engine whitelist schedule: for each Monday 00:00 UTC in [start, end), the keys picked from trades that CLOSED before it."""
+    T = merge_legs(T)
+    weeks = pd.date_range(pd.Timestamp(start, tz='UTC').to_period('W-SUN').start_time.tz_localize('UTC'), pd.Timestamp(end, tz='UTC'), freq='W-MON')
+    weeks = [w.value for w in weeks if w >= pd.Timestamp(start, tz='UTC')]
+    return weeks, [pick(T[T.exit_ns < w], top, min_n) for w in weeks]
+
+
 def walk_forward(T: pd.DataFrame, start: str, choose) -> pd.DataFrame:
     """choose(cutoff_ns) -> {column: keys}: a trade passes if it is on any of the lists in the week starting at cutoff_ns."""
     def keep(g, c):
@@ -51,8 +65,7 @@ def main() -> None:
     cap = oc.MAX_SAME_DIR_OPEN if a.cap is None else a.cap
     C = (lambda X: apply_cap(X, cap)) if cap > 0 else (lambda X: X)
     T = pd.read_csv(a.shadow)
-    # one row per entry: contra-close splits a trade into partial-close legs, which must not count as separate trades
-    T = T.fillna({'msig': ''}).groupby(['entry_ns', 'd', 'entry', 'sig'] + (['msig'] if 'msig' in T.columns else []), as_index=False).agg(exit_ns=('exit_ns', 'max'), net=('net', 'sum')).sort_values('entry_ns')
+    T = merge_legs(T)
     cols = {'structure': 'sig', **({'macd': 'msig'} if 'msig' in T.columns else {})}  # list name -> signature column
     one = lambda X, col: set(pick(X, a.top, a.min_n, col))
     s = pd.Timestamp(a.wf_start, tz='UTC').value

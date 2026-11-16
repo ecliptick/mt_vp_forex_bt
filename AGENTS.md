@@ -51,7 +51,8 @@ Data: `C:\coding\ict_tier_v2\data\XAUUSD_S1_1y.parquet` (1s bars).
 | detector | `fvg_min_zone_usd=0.30`, 60s resample, `structure_pivot_len=9`, `vp_rows=200` |
 
 Baseline, full corpus 2024-01-01 → 2026-07-16, after $0.40 spread (2026-11-16): 11,770 trades, EV $0.913, net $10,748.68, max DD $929, Sharpe 2.22 (daily MTM). Contra-close legs: 657. **In-sample** (the list is fit on the same corpus).
-Honest number, weekly walk-forward (refit each Monday on trades closed before it, scored 2024-04 → 2026-07, cap replayed on the uncapped shadow): 11,971 trades, EV $0.24, net $2,821, max DD $2,648, Sharpe 0.80. Trades the refit rejected: −$11,215. No whitelist: −$8,223.
+**Honest number, engine weekly walk-forward** (`cached_sweep --wf-shadow shadow.csv`: each Monday the engine trades the keys picked from shadow trades closed before it; scored 2024-04 → 2026-07, $0.40 spread, contra/cap live, 2026-11-16): 12,503 trades, EV $0.301, net $3,760, max DD $2,480, Sharpe 0.76.
+Contra under the weekly refit (engine, own shadow per value): off $3,163 · **$5 $3,760** · $7.5 $3,342 · $10 $3,489 · $12.5 $3,566 · $15 $3,222. Roughly neutral; $5 kept.
 Rejected after cost: ATR-scaled SL ceiling (`sl_max_atr_mult` 6–20; 15× +$365 net but DD +43%, Sharpe 1.36 vs 1.61), structure gate without whitelist (−$2,421).
 
 ## Metrics and ranking
@@ -78,5 +79,5 @@ Mostly inactive, still live: `tp_zone_mult_fallback` (only bites well below 200)
 
 `python -m runtime.whitelist.shadow --out shadow.csv` (whitelist off, `max_same_dir_open=0`, `--set knob=value` for a cell), then
 `python -m runtime.whitelist.refit shadow.csv --out keys.json` (`--min-n 20`). Prints walk-forward, no whitelist, the trades the walk-forward rejected
-(negative net = the filter removes losers, not just trades) and the in-sample list. Judge on the walk-forward. Contra-close couples trades, so the cap replay is approximate here.
+(negative net = the filter removes losers, not just trades) and the in-sample list. Judge on the walk-forward; for any knob, run the engine with `--wf-shadow` on that knob's own shadow (the refit replay misses contra effects). Contra-close couples trades, so the cap replay is approximate here.
 To test an exit knob with the whitelist on: one shadow run per value, refit each.

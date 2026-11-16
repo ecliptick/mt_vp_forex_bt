@@ -289,7 +289,7 @@ def run_cell(*, knob: str, value: Any, idx: int, bars, artifacts: dict, notebook
     if detector_overrides:
         det_over.update(detector_overrides)
     st_over: dict[str, Any] = dict(structure_overrides or {})
-    ek = build_engine_kwargs(swing_cap=artifacts['swing_cap'], p95_cap=artifacts['p95_cap'], structure=artifacts.get('structure'), vol_state=artifacts.get('vol_state'), **engine_over)
+    ek = build_engine_kwargs(swing_cap=artifacts['swing_cap'], p95_cap=artifacts['p95_cap'], structure=artifacts.get('structure'), vol_state=artifacts.get('vol_state'), **({'structure_seq_whitelist_schedule': artifacts['wl_schedule']} if artifacts.get('wl_schedule') is not None else {}), **engine_over)
     record_curve = len(bars) <= 8000000
     t0 = time.perf_counter()
     result, diag = run_vp_sniper_backtest_forex(bars=bars, zones=artifacts['zones'], vp_set=artifacts['vp_set'], lots=FOREX_LOTS, contract_size=FOREX_CONTRACT_SIZE, engine_kwargs=ek, record_equity_curve=record_curve)
@@ -349,6 +349,9 @@ def main() -> None:
     ap.add_argument('--scope', type=str, default='', help='Scope label; defaults to a label derived from dates.')
     ap.add_argument('--notebook', type=str, default='')
     ap.add_argument('--no-cache', action='store_true', help='Ignore any on-disk artifact cache.')
+    ap.add_argument('--wf-shadow', type=Path, default=None, help='Uncapped shadow CSV (runtime.whitelist.shadow). Runs every cell with a weekly walk-forward whitelist refit from it instead of the fixed list.')
+    ap.add_argument('--wf-start', type=str, default='2024-04-01', help='First refit Monday; no trades before it.')
+    ap.add_argument('--wf-min-n', type=int, default=20)
     ap.add_argument('--i-know', action='store_true', help="APPROVAL GATE. A window longer than one month prints its estimated cost and EXITS without running unless this flag is passed. The flag means 'the human has been asked'.")
     args = ap.parse_args()
     if not args.data.exists():
@@ -365,6 +368,12 @@ def main() -> None:
         e = (args.end or 'end').replace('-', '')
         scope = f'{args.data.stem}__{s}_{e}'
     notebook = args.notebook or ('canonical_run' if args.knob == '_canonical' else args.knob)
+    wl_schedule = None
+    if args.wf_shadow is not None:
+        from runtime.whitelist.refit import weekly_schedule
+        wl_schedule = weekly_schedule(pd.read_csv(args.wf_shadow), args.wf_start, args.end, min_n=args.wf_min_n)
+        notebook = f'{notebook}|wf:{args.wf_shadow.stem}:min{args.wf_min_n}:{args.wf_start}'
+        print(f'weekly whitelist: {len(wl_schedule[0])} weeks from {args.wf_start}, keys/week median {int(np.median([len(k) for k in wl_schedule[1]]))}, shadow {args.wf_shadow}')
     grid_specs: list[tuple[str, list[Any]]] = []
     if args.knobs.strip():
         grid_specs = _parse_grid_specs(args.knobs)
@@ -374,7 +383,7 @@ def main() -> None:
             if name not in allowed:
                 raise SystemExit(f'illegal sweep knob {name!r}; must be in _ENGINE_OVERRIDES_ALLOWED, _VP_OVERRIDES_ALLOWED, _DETECTOR_OVERRIDES_ALLOWED, _STRUCTURE_OVERRIDES_ALLOWED, or _SWING_OVERRIDES_ALLOWED')
     else:
-        grid_specs = [(args.knob, [float(x) if '.' in x else int(x) for x in args.grid.split(',')] if args.grid.strip() else [None])]
+        grid_specs = [(args.knob, _parse_grid_values(args.grid) if args.grid.strip() else [None])]
     from bt.optimal_config import _ENGINE_OVERRIDES_ALLOWED as _EOA, _VP_OVERRIDES_ALLOWED as _VOA, _DETECTOR_OVERRIDES_ALLOWED as _DOA, _STRUCTURE_OVERRIDES_ALLOWED as _SOA
     from bt.optimal_config import _SWING_OVERRIDES_ALLOWED as _SWA
     _STRUCTURE_SWEEP_KEYS = set(_SOA)
@@ -453,6 +462,8 @@ def main() -> None:
         over_desc = ', '.join((f'{k}={v}' for k, v in merged.items()))
         print(f'\n-- cell {idx}: {over_desc} --', flush=True)
         art = _build_artifacts(vp_over, det_over, st_over)
+        if wl_schedule is not None:
+            art = {**art, 'wl_schedule': wl_schedule}
         if sw_over:
             from bt._engine.swing_cap import build_daily_swing
             art = {**art, 'swing_cap': build_daily_swing(bars, **build_swing_kwargs(**sw_over))}

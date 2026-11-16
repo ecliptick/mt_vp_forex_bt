@@ -673,7 +673,7 @@ def compute_structural_tp(*, entry_price: float, direction: int, zone_low: float
         return (hvn_tp, hvn_ref_str, fvg_tp, tp2_ref, partial_close_pct)
     raise ValueError(f'Unknown tp_mode={tp_mode!r}. Valid modes: {TP_MODE_FVG_MULT!r}, {TP_MODE_MULTI_TARGET!r}, {TP_MODE_HVN_SINGLE!r}.')
 
-def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: VolumeProfileSet, *, qty_oz: float, sl_mode: str, tp_mode: str, lvn_mode: str, hvn_buffer_usd: float, tp_zone_mult_fallback: float, tp_max_distance_usd: float, lvn_skip_usd: float, entry_mode: str, nth_hvn_n: int=1, partial_close_pct: float=0.5, swing_cap: Optional['DailySwingCap']=None, p95_cap: Optional[RollingP95Cap]=None, structure: Optional['StructureState']=None, structure_gate: bool=False, structure_max_age_bars: int=300, trade_sides: str='both', structure_score_lookback: int=5, structure_score_half_life: float=1800.0, structure_score_min_abs: float=0.1, tp2_mode: str='zone_mult', tp2_nth_hvn_n: int=0, tp2_swing_cap: bool=True, structure_seq_flip_map: Optional[Dict[str, int]]=None, structure_seq_len: int=0, structure_seq_whitelist: Optional[set]=None, sl_zone_mult: float=0.0, sl_atr_mult: float=0.0, atr: Optional[np.ndarray]=None, atr_1m: Optional[np.ndarray]=None, trail_mode: str='off', trail_atr_mult: float=0.0, trail_activation_mult: float=0.0, trail_giveback_frac: float=0.0, trail_sides: str='both', trail_long_mode: str='', trail_long_activation_usd: float=0.0, trail_long_giveback_frac: float=0.0, max_hold_secs: float=0.0, sl_nth_hvn_n: int=1, sl_min_usd: float=0.0, sl_max_usd: float=0.0, sl_hvn_max_distance_usd: float=0.0, vol_state: Optional[Dict[str, np.ndarray]]=None, vol_state_min_rv_ratio_30s: float=0.0, vol_state_min_range_norm: float=0.0, vol_state_min_vel_5m: float=0.0, vol_state_min_vel_15m: float=0.0, vol_state_min_expand_prev_day: float=0.0, vol_state_max_expand_prev_day: float=0.0, vol_state_max_rv_ratio_30s: float=0.0, vol_state_max_wick_ratio: float=0.0, conflict_policy: str='drop', max_same_dir_open: int=0, entry_fill_model: str=ENTRY_FILL_TOUCH, fill_model: str=FILL_MODEL_PESSIMISTIC, conviction_alpha: float=0.0, conviction_hysteresis_usd: float=0.0, conviction_model_path: str='', on_bar_callback: Optional[Any]=None, on_bar_every_k: int=1, record_equity_curve: bool=True, contra_close: bool=False, contra_close_distance_usd: float=0.0, contra_hedge_stats: bool=False, spread_usd: float=0.0, sl_min_atr_mult: float=0.0, sl_max_atr_mult: float=0.0) -> Tuple[BacktestResult, Dict[str, Any]]:
+def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: VolumeProfileSet, *, qty_oz: float, sl_mode: str, tp_mode: str, lvn_mode: str, hvn_buffer_usd: float, tp_zone_mult_fallback: float, tp_max_distance_usd: float, lvn_skip_usd: float, entry_mode: str, nth_hvn_n: int=1, partial_close_pct: float=0.5, swing_cap: Optional['DailySwingCap']=None, p95_cap: Optional[RollingP95Cap]=None, structure: Optional['StructureState']=None, structure_gate: bool=False, structure_max_age_bars: int=300, trade_sides: str='both', structure_score_lookback: int=5, structure_score_half_life: float=1800.0, structure_score_min_abs: float=0.1, tp2_mode: str='zone_mult', tp2_nth_hvn_n: int=0, tp2_swing_cap: bool=True, structure_seq_flip_map: Optional[Dict[str, int]]=None, structure_seq_len: int=0, structure_seq_whitelist: Optional[set]=None, sl_zone_mult: float=0.0, sl_atr_mult: float=0.0, atr: Optional[np.ndarray]=None, atr_1m: Optional[np.ndarray]=None, trail_mode: str='off', trail_atr_mult: float=0.0, trail_activation_mult: float=0.0, trail_giveback_frac: float=0.0, trail_sides: str='both', trail_long_mode: str='', trail_long_activation_usd: float=0.0, trail_long_giveback_frac: float=0.0, max_hold_secs: float=0.0, sl_nth_hvn_n: int=1, sl_min_usd: float=0.0, sl_max_usd: float=0.0, sl_hvn_max_distance_usd: float=0.0, vol_state: Optional[Dict[str, np.ndarray]]=None, vol_state_min_rv_ratio_30s: float=0.0, vol_state_min_range_norm: float=0.0, vol_state_min_vel_5m: float=0.0, vol_state_min_vel_15m: float=0.0, vol_state_min_expand_prev_day: float=0.0, vol_state_max_expand_prev_day: float=0.0, vol_state_max_rv_ratio_30s: float=0.0, vol_state_max_wick_ratio: float=0.0, conflict_policy: str='drop', max_same_dir_open: int=0, entry_fill_model: str=ENTRY_FILL_TOUCH, fill_model: str=FILL_MODEL_PESSIMISTIC, conviction_alpha: float=0.0, conviction_hysteresis_usd: float=0.0, conviction_model_path: str='', on_bar_callback: Optional[Any]=None, on_bar_every_k: int=1, record_equity_curve: bool=True, contra_close: bool=False, contra_close_distance_usd: float=0.0, contra_hedge_stats: bool=False, spread_usd: float=0.0, sl_min_atr_mult: float=0.0, sl_max_atr_mult: float=0.0, structure_seq_whitelist_schedule: Optional[Tuple[Any, Any]]=None) -> Tuple[BacktestResult, Dict[str, Any]]:
     times = to_ns_arr(bars, 'time')
     assert_ns(times, 'vp_multi_target_engine times')
     open_ = bars['open'].to_numpy(dtype=np.float64)
@@ -732,6 +732,12 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
     res.fill_model_used = _fill_model
     res.entry_fill_model_used = _entry_fill_model
     diag: Dict[str, Any] = {}
+    # Weekly walk-forward whitelist: (week_start_ns[], keysets[]); a signal at b_time uses the last week starting <= b_time, nothing before the first.
+    _wl_starts = _wl_sets = None
+    if structure_seq_whitelist_schedule is not None:
+        _wl_starts = np.asarray(structure_seq_whitelist_schedule[0], dtype=np.int64)
+        _wl_sets = [frozenset(k) for k in structure_seq_whitelist_schedule[1]] + [frozenset()]  # [-1] = before the first week: trade nothing
+        assert np.all(np.diff(_wl_starts) > 0), 'whitelist schedule must be sorted by week start'
     if structure_gate:
         if structure is None:
             raise ValueError('structure_gate=True but structure=None. Build the state with detect_market_structure(...) and pass it in, or set structure_gate=False. Silently passing every signal would make the gate a no-op.')
@@ -813,10 +819,11 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                 if trade_sides == 'long' and direction < 0:
                     res.n_dropped_sides += 1
                     continue
-                if structure_seq_whitelist:
+                if _wl_starts is not None or structure_seq_whitelist:
+                    _wl_now = _wl_sets[int(np.searchsorted(_wl_starts, b_time, 'right')) - 1] if _wl_starts is not None else structure_seq_whitelist
                     _side_lbl = 'long' if direction > 0 else 'short'
                     _sig5 = _sequence_signature(structure, i, structure_seq_len or structure_score_lookback)
-                    if f'{_side_lbl}|{_sig5}' not in structure_seq_whitelist:
+                    if f'{_side_lbl}|{_sig5}' not in _wl_now:
                         res.n_dropped_seq_whitelist += 1
                         continue
                 if not _conflict_policy_pass(open_trades, direction, b_close, i, b_time, conflict_policy, max_same_dir_open, qty_oz, closed_trades, res, conviction_alpha=conviction_alpha, conviction_hysteresis_usd=conviction_hysteresis_usd, conviction_model=conviction_model_obj, spread_usd=spread_usd):
@@ -866,10 +873,11 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
             if trade_sides == 'long' and direction < 0:
                 res.n_dropped_sides += 1
                 continue
-            if structure_seq_whitelist:
+            if _wl_starts is not None or structure_seq_whitelist:
+                _wl_now = _wl_sets[int(np.searchsorted(_wl_starts, b_time, 'right')) - 1] if _wl_starts is not None else structure_seq_whitelist
                 _side_lbl = 'long' if direction > 0 else 'short'
                 _sig5 = _sequence_signature(structure, i, structure_seq_len or structure_score_lookback)
-                if f'{_side_lbl}|{_sig5}' not in structure_seq_whitelist:
+                if f'{_side_lbl}|{_sig5}' not in _wl_now:
                     res.n_dropped_seq_whitelist += 1
                     continue
             if not _conflict_policy_pass(open_trades, direction, b_close, i, b_time, conflict_policy, max_same_dir_open, qty_oz, closed_trades, res, conviction_alpha=conviction_alpha, conviction_hysteresis_usd=conviction_hysteresis_usd, conviction_model=conviction_model_obj, spread_usd=spread_usd):
