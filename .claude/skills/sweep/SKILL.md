@@ -14,7 +14,7 @@ Several knobs (cartesian product):
 python -u -m runtime.sweeps.cached_sweep --knobs "vol_state_min_range_norm=0.5,1.0;sl_max_usd=8,15"
 ```
 
-* Default window is 2025-01 (~2 s per cell after the first artifact build).
+* Default window is 2025-01. Each cell also builds its own shadow (whitelist off, 2024-01 → window end) for the weekly whitelist refit; cached per overrides + code version.
 * Longer windows: `--start YYYY-MM-DD --end YYYY-MM-DD --i-know`. Before launching, tell the user the window, cell count and the driver's cost estimate. One long run at a time.
 * The knob must be on an allowlist in `bt/optimal_config.py`; otherwise it raises `KeyError`.
 * A knob whose every cell matches the baseline is inert under the current recipe — report it, do not promote it.

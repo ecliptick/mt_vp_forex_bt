@@ -129,6 +129,7 @@ class BacktestResult:
     n_structure_seq_flipped: int = 0
     n_dropped_sides: int = 0
     n_dropped_seq_whitelist: int = 0
+    n_dropped_orb: int = 0
     n_dropped_policy: int = 0
     n_dropped_policy_at_fill: int = 0
     n_skipped_already_fired: int = 0
@@ -228,6 +229,16 @@ def _build_atr_1m_forward_filled(high: np.ndarray, low: np.ndarray, close: np.nd
         prev_atr[k] = atr_m[k - 1] if k > 0 else 0.0
     return prev_atr[pos]
 
+def build_atr_1s(high: np.ndarray, low: np.ndarray, close: np.ndarray, length: int=1200) -> np.ndarray:
+    """Causal 1s ATR: mean true range of the `length` bars BEFORE bar i (0 until warm)."""
+    pc = np.concatenate([[close[0]], close[:-1]])
+    tr = np.maximum(high - low, np.maximum(np.abs(high - pc), np.abs(low - pc)))
+    c = np.concatenate([[0.0], np.cumsum(tr)])
+    out = np.zeros(len(close), dtype=np.float64)
+    i = np.arange(length, len(close))
+    out[i] = (c[i] - c[i - length]) / length
+    return out
+
 def _trail_level_usd(*, entry_price: float, peak_price: float, direction: int, atr_value: float, trail_atr_mult: float, trail_giveback_frac: float, trail_mode: str) -> float:
     mode = str(trail_mode).lower().strip()
     chand = 0.0
@@ -248,7 +259,7 @@ def _trail_level_usd(*, entry_price: float, peak_price: float, direction: int, a
         return chand if chand > give else give
     return chand if chand < give else give
 
-def _vol_state_pass(i: int, vol_state: Optional[Dict[str, np.ndarray]], min_rv30: float, min_rng: float, min_v5: float, min_v15: float, max_rv30: float, max_wick: float, min_expand_prev_day: float=0.0, max_expand_prev_day: float=0.0) -> bool:
+def _vol_state_pass(i: int, vol_state: Optional[Dict[str, np.ndarray]], min_rv30: float, min_rng: float, min_v5: float, min_v15: float, max_rv30: float, max_wick: float, min_expand_prev_day: float=0.0, max_expand_prev_day: float=0.0, alt_measure: str='', alt_min: float=0.0) -> bool:
     if vol_state is None:
         return True
     ok = True
@@ -268,6 +279,8 @@ def _vol_state_pass(i: int, vol_state: Optional[Dict[str, np.ndarray]], min_rv30
         ok = ok and float(vol_state['vol_expand_prev_day'][i]) >= min_expand_prev_day
     if max_expand_prev_day > 0.0:
         ok = ok and float(vol_state['vol_expand_prev_day'][i]) <= max_expand_prev_day
+    if alt_measure and alt_min > 0:
+        ok = ok and float(vol_state[alt_measure][i]) >= alt_min
     return ok
 
 def _apply_swing_cap(*, tp_price: float, tp_ref: str, entry_price: float, direction: int, swing_cap: Optional[DailySwingCap], t_ns: int) -> Tuple[float, str]:
@@ -673,7 +686,7 @@ def compute_structural_tp(*, entry_price: float, direction: int, zone_low: float
         return (hvn_tp, hvn_ref_str, fvg_tp, tp2_ref, partial_close_pct)
     raise ValueError(f'Unknown tp_mode={tp_mode!r}. Valid modes: {TP_MODE_FVG_MULT!r}, {TP_MODE_MULTI_TARGET!r}, {TP_MODE_HVN_SINGLE!r}.')
 
-def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: VolumeProfileSet, *, qty_oz: float, sl_mode: str, tp_mode: str, lvn_mode: str, hvn_buffer_usd: float, tp_zone_mult_fallback: float, tp_max_distance_usd: float, lvn_skip_usd: float, entry_mode: str, nth_hvn_n: int=1, partial_close_pct: float=0.5, swing_cap: Optional['DailySwingCap']=None, p95_cap: Optional[RollingP95Cap]=None, structure: Optional['StructureState']=None, structure_gate: bool=False, structure_max_age_bars: int=300, trade_sides: str='both', structure_score_lookback: int=5, structure_score_half_life: float=1800.0, structure_score_min_abs: float=0.1, tp2_mode: str='zone_mult', tp2_nth_hvn_n: int=0, tp2_swing_cap: bool=True, structure_seq_flip_map: Optional[Dict[str, int]]=None, structure_seq_len: int=0, structure_seq_whitelist: Optional[set]=None, sl_zone_mult: float=0.0, sl_atr_mult: float=0.0, atr: Optional[np.ndarray]=None, atr_1m: Optional[np.ndarray]=None, trail_mode: str='off', trail_atr_mult: float=0.0, trail_activation_mult: float=0.0, trail_giveback_frac: float=0.0, trail_sides: str='both', trail_long_mode: str='', trail_long_activation_usd: float=0.0, trail_long_giveback_frac: float=0.0, max_hold_secs: float=0.0, sl_nth_hvn_n: int=1, sl_min_usd: float=0.0, sl_max_usd: float=0.0, sl_hvn_max_distance_usd: float=0.0, vol_state: Optional[Dict[str, np.ndarray]]=None, vol_state_min_rv_ratio_30s: float=0.0, vol_state_min_range_norm: float=0.0, vol_state_min_vel_5m: float=0.0, vol_state_min_vel_15m: float=0.0, vol_state_min_expand_prev_day: float=0.0, vol_state_max_expand_prev_day: float=0.0, vol_state_max_rv_ratio_30s: float=0.0, vol_state_max_wick_ratio: float=0.0, conflict_policy: str='drop', max_same_dir_open: int=0, entry_fill_model: str=ENTRY_FILL_TOUCH, fill_model: str=FILL_MODEL_PESSIMISTIC, conviction_alpha: float=0.0, conviction_hysteresis_usd: float=0.0, conviction_model_path: str='', on_bar_callback: Optional[Any]=None, on_bar_every_k: int=1, record_equity_curve: bool=True, contra_close: bool=False, contra_close_distance_usd: float=0.0, contra_hedge_stats: bool=False, spread_usd: float=0.0, sl_min_atr_mult: float=0.0, sl_max_atr_mult: float=0.0, structure_seq_whitelist_schedule: Optional[Tuple[Any, Any]]=None) -> Tuple[BacktestResult, Dict[str, Any]]:
+def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: VolumeProfileSet, *, qty_oz: float, sl_mode: str, tp_mode: str, lvn_mode: str, hvn_buffer_usd: float, tp_zone_mult_fallback: float, tp_max_distance_usd: float, lvn_skip_usd: float, entry_mode: str, nth_hvn_n: int=1, partial_close_pct: float=0.5, swing_cap: Optional['DailySwingCap']=None, p95_cap: Optional[RollingP95Cap]=None, structure: Optional['StructureState']=None, structure_gate: bool=False, structure_max_age_bars: int=300, trade_sides: str='both', structure_score_lookback: int=5, structure_score_half_life: float=1800.0, structure_score_min_abs: float=0.1, tp2_mode: str='zone_mult', tp2_nth_hvn_n: int=0, tp2_swing_cap: bool=True, structure_seq_flip_map: Optional[Dict[str, int]]=None, structure_seq_len: int=0, sl_zone_mult: float=0.0, sl_atr_mult: float=0.0, atr: Optional[np.ndarray]=None, atr_1m: Optional[np.ndarray]=None, trail_mode: str='off', trail_atr_mult: float=0.0, trail_activation_mult: float=0.0, trail_giveback_frac: float=0.0, trail_sides: str='both', trail_long_mode: str='', trail_long_activation_usd: float=0.0, trail_long_giveback_frac: float=0.0, max_hold_secs: float=0.0, sl_nth_hvn_n: int=1, sl_min_usd: float=0.0, sl_max_usd: float=0.0, sl_hvn_max_distance_usd: float=0.0, vol_state: Optional[Dict[str, np.ndarray]]=None, vol_state_min_rv_ratio_30s: float=0.0, vol_state_min_range_norm: float=0.0, vol_state_min_vel_5m: float=0.0, vol_state_min_vel_15m: float=0.0, vol_state_min_expand_prev_day: float=0.0, vol_state_max_expand_prev_day: float=0.0, vol_state_max_rv_ratio_30s: float=0.0, vol_state_max_wick_ratio: float=0.0, vol_alt_measure: str='', vol_alt_min: float=0.0, conflict_policy: str='drop', max_same_dir_open: int=0, entry_fill_model: str=ENTRY_FILL_TOUCH, fill_model: str=FILL_MODEL_PESSIMISTIC, conviction_alpha: float=0.0, conviction_hysteresis_usd: float=0.0, conviction_model_path: str='', on_bar_callback: Optional[Any]=None, on_bar_every_k: int=1, record_equity_curve: bool=True, contra_close: bool=False, contra_close_distance_usd: float=0.0, contra_hedge_stats: bool=False, spread_usd: float=0.0, sl_min_atr_mult: float=0.0, sl_max_atr_mult: float=0.0, structure_seq_whitelist_schedule: Optional[Tuple[Any, Any]]=None, trail_atr_src: str='1m', atr_1s_len: int=1200, skip_ahead: bool=True, orb_minutes: int=0, trail_long_activation_mult: float=0.0) -> Tuple[BacktestResult, Dict[str, Any]]:
     times = to_ns_arr(bars, 'time')
     assert_ns(times, 'vp_multi_target_engine times')
     open_ = bars['open'].to_numpy(dtype=np.float64)
@@ -690,6 +703,10 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
         _atr1m = np.asarray(atr_1m, dtype=np.float64)
     else:
         _atr1m = _build_atr_1m_forward_filled(high, low, close, times)
+    if trail_atr_src == '1s':
+        _atr1m = build_atr_1s(high, low, close, int(atr_1s_len))  # trail + ATR SL bounds read this
+    elif trail_atr_src != '1m':
+        raise ValueError(f'trail_atr_src={trail_atr_src!r} must be 1m or 1s')
     _trail_on = str(trail_mode).lower().strip() not in ('', 'off', 'none', 'disabled')
     _trail_sides = str(trail_sides).lower().strip()
     if _trail_sides not in ('both', 'long', 'short'):
@@ -734,6 +751,10 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
     diag: Dict[str, Any] = {}
     # Weekly walk-forward whitelist: (week_start_ns[], keysets[]); a signal at b_time uses the last week starting <= b_time, nothing before the first.
     _wl_starts = _wl_sets = None
+    _orb = None
+    if orb_minutes > 0:  # NY opening-range side per bar: +1 long only, -1 short only, 0 none (bt/_engine/orb.py, causal)
+        from bt._engine.orb import ny_orb_side
+        _orb = ny_orb_side(times, high, low, close, or_minutes=int(orb_minutes))
     if structure_seq_whitelist_schedule is not None:
         _wl_starts = np.asarray(structure_seq_whitelist_schedule[0], dtype=np.int64)
         _wl_sets = [frozenset(k) for k in structure_seq_whitelist_schedule[1]] + [frozenset()]  # [-1] = before the first week: trade nothing
@@ -763,7 +784,46 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
     import time as _time
     _eng_i = 0
     _eng_t0 = _time.perf_counter()
+    # Skip-ahead (bt/_engine/skip_kernel.py): only when no per-bar output or mode the kernel does not model is in play.
+    _skip = skip_ahead and on_bar_callback is None and conviction_model_obj is None and (not record_equity_curve) and (not contra_hedge_stats) and entry_fill_model == ENTRY_FILL_TOUCH
+    if _skip:
+        from bt._engine.skip_kernel import MODE_CODE, next_event_bar
+        _sig_bars = np.array(sorted(set(zones_inverted_at_bar) | (set(zones_at_bar) if entry_mode in ('dual', 'immediate') else set())), dtype=np.int64)
+        _contra_on = bool(contra_close and contra_close_distance_usd > 0.0)
+        _mh_ns = float(max_hold_secs) * 1000000000.0 if max_hold_secs > 0.0 else 0.0
+        _code_s = MODE_CODE.get(str(trail_mode), 0)
+        _code_l = MODE_CODE.get(str(trail_long_mode if trail_long_mode else trail_mode), 0)
+    _i_next = 0
     for i in range(n):
+        if i < _i_next:
+            continue
+        if _skip and (open_trades or pending_orders) and not (_contra_on and _c_aggr_dirty) and not any((ot.partial_close_pct > 0 and ot.target_price_2 > 0 for ot in open_trades)):
+            _s = int(np.searchsorted(_sig_bars, i))
+            _end = int(_sig_bars[_s]) if _s < len(_sig_bars) else n
+            _ot = open_trades
+            _L = [ot.direction > 0 for ot in _ot]
+            _peak = np.array([ot.peak_price for ot in _ot], dtype=np.float64)
+            _tact = np.array([1 if ot.trail_active else 0 for ot in _ot], dtype=np.int8)
+            _tstop = np.array([ot.trail_stop_price for ot in _ot], dtype=np.float64)
+            _tatr = np.array([ot.trail_atr_value for ot in _ot], dtype=np.float64)
+            _k = next_event_bar(i, _end, high, low, times,
+                                np.array([ot.direction for ot in _ot], dtype=np.int64), np.array([ot.entry_price for ot in _ot], dtype=np.float64),
+                                np.array([ot.stop_price for ot in _ot], dtype=np.float64), np.array([ot.target_price for ot in _ot], dtype=np.float64),
+                                _peak, _tact, _tstop, _tatr,
+                                np.array([trail_long_activation_usd if l and trail_long_activation_usd > 0.0 else float(trail_long_activation_mult if l and trail_long_activation_mult > 0.0 else trail_activation_mult) * a for l, a in zip(_L, _tatr)], dtype=np.float64),
+                                np.array([trail_long_giveback_frac if l and trail_long_giveback_frac > 0.0 else trail_giveback_frac for l in _L], dtype=np.float64),
+                                np.array([_code_l if l else _code_s for l in _L], dtype=np.int64),
+                                np.array([_trail_on_long if l else _trail_on_short for l in _L], dtype=np.bool_),
+                                np.array([ot.entry_time_ns for ot in _ot], dtype=np.int64), _mh_ns, float(trail_atr_mult),
+                                np.array([po.direction for po in pending_orders], dtype=np.int64), np.array([po.entry_price for po in pending_orders], dtype=np.float64),
+                                np.array([po.death_bar or 0 for po in pending_orders], dtype=np.int64), np.array([po.placed_bar for po in pending_orders], dtype=np.int64))
+            for t, ot in enumerate(_ot):
+                ot.peak_price = float(_peak[t])
+                ot.trail_active = bool(_tact[t])
+                ot.trail_stop_price = float(_tstop[t])
+            if _k > i:
+                _i_next = _k
+                continue
         if _eng_i and _eng_i % 250000 == 0:
             _el = _time.perf_counter() - _eng_t0
             _sys.stderr.write(f'[vp_engine] bar={_eng_i}/{n} elapsed={_el:.1f}s rate={_eng_i / _el:.0f}/s open={len(open_trades)}\n')
@@ -792,7 +852,7 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                 if not _ss_admit:
                     res.n_dropped_structure += 1
                     continue
-                if not _vol_state_pass(i, vol_state, vol_state_min_rv_ratio_30s, vol_state_min_range_norm, vol_state_min_vel_5m, vol_state_min_vel_15m, vol_state_max_rv_ratio_30s, vol_state_max_wick_ratio, vol_state_min_expand_prev_day, vol_state_max_expand_prev_day):
+                if not _vol_state_pass(i, vol_state, vol_state_min_rv_ratio_30s, vol_state_min_range_norm, vol_state_min_vel_5m, vol_state_min_vel_15m, vol_state_max_rv_ratio_30s, vol_state_max_wick_ratio, vol_state_min_expand_prev_day, vol_state_max_expand_prev_day, vol_alt_measure, vol_alt_min):
                     res.n_dropped_vol_state += 1
                     continue
                 if p95_cap is not None and p95_cap.skip_trades_during_warmup and (p95_cap.seed_constant_usd > 0.0) and (not p95_cap.is_warmup_complete(b_time)):
@@ -819,8 +879,11 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                 if trade_sides == 'long' and direction < 0:
                     res.n_dropped_sides += 1
                     continue
-                if _wl_starts is not None or structure_seq_whitelist:
-                    _wl_now = _wl_sets[int(np.searchsorted(_wl_starts, b_time, 'right')) - 1] if _wl_starts is not None else structure_seq_whitelist
+                if _orb is not None and int(_orb[i]) != direction:
+                    res.n_dropped_orb += 1
+                    continue
+                if _wl_starts is not None:
+                    _wl_now = _wl_sets[int(np.searchsorted(_wl_starts, b_time, 'right')) - 1]
                     _side_lbl = 'long' if direction > 0 else 'short'
                     _sig5 = _sequence_signature(structure, i, structure_seq_len or structure_score_lookback)
                     if f'{_side_lbl}|{_sig5}' not in _wl_now:
@@ -842,7 +905,7 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                 res.n_skipped_already_fired += 1
                 continue
             zone_already_fired.add(zid)
-            if not _vol_state_pass(i, vol_state, vol_state_min_rv_ratio_30s, vol_state_min_range_norm, vol_state_min_vel_5m, vol_state_min_vel_15m, vol_state_max_rv_ratio_30s, vol_state_max_wick_ratio, vol_state_min_expand_prev_day, vol_state_max_expand_prev_day):
+            if not _vol_state_pass(i, vol_state, vol_state_min_rv_ratio_30s, vol_state_min_range_norm, vol_state_min_vel_5m, vol_state_min_vel_15m, vol_state_max_rv_ratio_30s, vol_state_max_wick_ratio, vol_state_min_expand_prev_day, vol_state_max_expand_prev_day, vol_alt_measure, vol_alt_min):
                 res.n_dropped_vol_state += 1
                 continue
             if p95_cap is not None and p95_cap.skip_trades_during_warmup and (p95_cap.seed_constant_usd > 0.0) and (not p95_cap.is_warmup_complete(b_time)):
@@ -873,8 +936,11 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
             if trade_sides == 'long' and direction < 0:
                 res.n_dropped_sides += 1
                 continue
-            if _wl_starts is not None or structure_seq_whitelist:
-                _wl_now = _wl_sets[int(np.searchsorted(_wl_starts, b_time, 'right')) - 1] if _wl_starts is not None else structure_seq_whitelist
+            if _orb is not None and int(_orb[i]) != direction:
+                res.n_dropped_orb += 1
+                continue
+            if _wl_starts is not None:
+                _wl_now = _wl_sets[int(np.searchsorted(_wl_starts, b_time, 'right')) - 1]
                 _side_lbl = 'long' if direction > 0 else 'short'
                 _sig5 = _sequence_signature(structure, i, structure_seq_len or structure_score_lookback)
                 if f'{_side_lbl}|{_sig5}' not in _wl_now:
@@ -1119,7 +1185,7 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                         ot.peak_price = float(b_low)
                     _mfe = float(ot.entry_price) - float(ot.peak_price)
                 _long = ot.direction > 0
-                _act_usd = trail_long_activation_usd if _long and trail_long_activation_usd > 0.0 else float(trail_activation_mult) * _t_atr
+                _act_usd = trail_long_activation_usd if _long and trail_long_activation_usd > 0.0 else float(trail_long_activation_mult if _long and trail_long_activation_mult > 0.0 else trail_activation_mult) * _t_atr
                 _gb = trail_long_giveback_frac if _long and trail_long_giveback_frac > 0.0 else trail_giveback_frac
                 _md = trail_long_mode if _long and trail_long_mode else trail_mode
                 if not ot.trail_active:
@@ -1214,12 +1280,12 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
         closed_trades.append(ClosedTrade(trade_id=ot.trade_id, parent_zone_id=ot.parent_zone_id, entry_bar=ot.entry_bar, exit_bar=n - 1, entry_time_ns=ot.entry_time_ns, exit_time_ns=last_time, entry_price=ot.entry_price, exit_price=last_close, direction=ot.direction, stop_price=ot.stop_price, target_price=ot.target_price, exit_reason='eod', hold_secs=hold_secs, pnl_gross_usd=gross, pnl_net_usd=gross - spread_usd * pos_qty, qty_oz=pos_qty, fvg_direction=ot.fvg_direction, source=ot.source, sl_mode=ot.sl_mode, tp_mode=ot.tp_mode, sl_struct_ref=ot.sl_struct_ref, tp_struct_ref=ot.tp_struct_ref, sl_distance_usd=sl_dist, tp_distance_usd=tp_dist, initial_sl_distance_usd=ot.initial_sl_distance_usd, initial_tp_distance_usd=ot.initial_tp_distance_usd, entry_poc_dist_usd=poc_dist_signed, zone_width=ot.zone_width, zone_low=ot.zone_low, struct_verdict=ot.struct_verdict, signal_bar=ot.signal_bar, zone_high=ot.zone_high, target_price_2=ot.target_price_2, tp_struct_ref_2=ot.tp_struct_ref_2, partial_close_pct=ot.partial_close_pct))
     res.trades = closed_trades
     res.equity_curve = equity_curve
-    _accounted = res.n_orders_placed + res.n_dropped_vol_state + res.n_dropped_p95_warmup + res.n_dropped_p95_warmup_sniper + res.n_dropped_policy + res.n_dropped_structure + res.n_dropped_seq_whitelist
+    _accounted = res.n_orders_placed + res.n_dropped_vol_state + res.n_dropped_p95_warmup + res.n_dropped_p95_warmup_sniper + res.n_dropped_policy + res.n_dropped_structure + res.n_dropped_seq_whitelist + res.n_dropped_orb
     diag['signals_emitted'] = int(res.n_signals_emitted)
     diag['signals_accounted'] = int(_accounted)
     diag['signals_unaccounted'] = int(res.n_signals_emitted - _accounted)
     diag['order_lifecycle'] = {'placed': int(res.n_orders_placed), 'filled': int(res.n_orders_filled), 'cancelled': int(res.n_orders_cancelled), 'cancelled_zone_death': int(res.n_orders_cancelled_zone_death), 'cancelled_expired': int(res.n_orders_cancelled_expired), 'cancelled_policy_at_fill': int(res.n_dropped_policy_at_fill), 'still_resting_at_eod': int(len(pending_orders)), 'unaccounted': int(res.n_orders_placed - res.n_orders_filled - res.n_orders_cancelled - len(pending_orders))}
-    diag['gate_breakdown'] = {'structure': int(res.n_dropped_structure), 'seq_whitelist': int(res.n_dropped_seq_whitelist), 'vol_state': int(res.n_dropped_vol_state), 'p95_warmup': int(res.n_dropped_p95_warmup), 'p95_warmup_sniper': int(res.n_dropped_p95_warmup_sniper), 'conflict_policy': int(res.n_dropped_policy), 'conflict_policy_at_fill': int(res.n_dropped_policy_at_fill), 'orders_placed': int(res.n_orders_placed), 'filled_immediate': int(res.n_immediate_filled), 'filled_sniper': int(res.n_sniper_filled), 'skipped_already_fired': int(res.n_skipped_already_fired), 'skipped_dual_inverted': int(res.n_skipped_dual_inverted), 'zones_bucketized': int(res.n_zones_bucketized), 'inversions_detected': int(res.n_inversions_detected)}
+    diag['gate_breakdown'] = {'structure': int(res.n_dropped_structure), 'seq_whitelist': int(res.n_dropped_seq_whitelist), 'orb': int(res.n_dropped_orb), 'vol_state': int(res.n_dropped_vol_state), 'p95_warmup': int(res.n_dropped_p95_warmup), 'p95_warmup_sniper': int(res.n_dropped_p95_warmup_sniper), 'conflict_policy': int(res.n_dropped_policy), 'conflict_policy_at_fill': int(res.n_dropped_policy_at_fill), 'orders_placed': int(res.n_orders_placed), 'filled_immediate': int(res.n_immediate_filled), 'filled_sniper': int(res.n_sniper_filled), 'skipped_already_fired': int(res.n_skipped_already_fired), 'skipped_dual_inverted': int(res.n_skipped_dual_inverted), 'zones_bucketized': int(res.n_zones_bucketized), 'inversions_detected': int(res.n_inversions_detected)}
     diag['structure_gate'] = {'enabled': bool(structure_gate), 'max_age_bars': int(structure_max_age_bars), 'aligned': int(res.n_structure_aligned), 'opposed': int(res.n_structure_opposed), 'no_event': int(res.n_structure_no_event)}
     diag['fill_model'] = res.fill_model_used
     diag['entry_fill_model'] = res.entry_fill_model_used

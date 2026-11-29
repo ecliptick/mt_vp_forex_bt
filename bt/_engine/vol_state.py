@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 __all__ = ['VolState', 'build_vol_state', 'VOL_MEASURES']
-VOL_MEASURES = ('rv_5s', 'rv_10s', 'rv_30s', 'rv_60s', 'rv_share_5s', 'rv_share_10s', 'rv_share_30s', 'rv_ratio_30s', 'range_norm_1m', 'vel_1m', 'vel_5m', 'vel_15m', 'shock', 'wick_ratio', 'vol_expand_prev_day')
+VOL_MEASURES = ('rv_5s', 'rv_10s', 'rv_30s', 'rv_60s', 'rv_share_5s', 'rv_share_10s', 'rv_share_30s', 'rv_ratio_30s', 'range_norm_1m', 'vel_1m', 'vel_5m', 'vel_15m', 'shock', 'wick_ratio', 'vol_expand_prev_day', 'atr_fs', 'park_ratio', 'rv_tod', 'er_15m')
 _RV_WINDOWS = (5, 10, 30, 60)
 _VEL_WINDOWS = (60, 300, 900)
 _CACHE_MAX = 8
@@ -118,6 +118,36 @@ def _safe_ratio(num: np.ndarray, den: np.ndarray) -> np.ndarray:
     den = np.where(np.abs(den) < 1e-18, np.nan, den)
     out = np.divide(num, den, out=np.ones_like(num, dtype=np.float64), where=~np.isnan(den))
     return np.where(np.isfinite(out), out, 1.0)
+
+def _alt_vol_measures(series, want, high, low, close, r2, bucket_idx, n_buckets, usable, times_ns) -> None:
+    """Alternative vol formulas on completed 1m buckets; each value at bucket k uses buckets <= k only, then is read via `usable`."""
+    starts, ends = _segment_bounds(bucket_idx, n_buckets)
+    bh = np.maximum.reduceat(high, starts)
+    bl = np.minimum.reduceat(low, starts)
+    bc = close[ends - 1]
+    prev_c = np.concatenate((bc[:1], bc[:-1]))
+    fast = 15
+    def roll_mean(x, w):
+        return _rolling_sum(x, w) / np.minimum(np.arange(1, x.shape[0] + 1), w)
+    if 'atr_fs' in want:  # mean true range last 15m / last 240m
+        tr = np.maximum(bh, prev_c) - np.minimum(bl, prev_c)
+        series['atr_fs'] = _safe_ratio(roll_mean(tr, fast), roll_mean(tr, 240))[usable]
+    if 'park_ratio' in want:  # Parkinson sigma last 15m / last 1440m
+        pk = np.log(np.maximum(bh, 1e-12) / np.maximum(bl, 1e-12)) ** 2 / (4.0 * np.log(2.0))
+        series['park_ratio'] = np.sqrt(_safe_ratio(roll_mean(pk, fast), roll_mean(pk, 1440)))[usable]
+    if 'er_15m' in want:  # Kaufman efficiency ratio over 15 buckets
+        path = _rolling_sum(np.abs(bc - prev_c), fast)
+        disp = np.abs(bc - np.concatenate((np.full(fast, bc[0]), bc[:-fast])))
+        er = np.where(path > 1e-12, disp / np.where(path > 1e-12, path, 1.0), 0.0)
+        series['er_15m'] = np.clip(er, 0.0, 1.0)[usable]
+    if 'rv_tod' in want:  # 15m realized vol / mean of the same minute-of-day over the previous 20 days
+        if times_ns is None:
+            raise ValueError("build_vol_state: 'rv_tod' requires times_ns")
+        import pandas as pd
+        rv15 = _rolling_sum(np.bincount(bucket_idx, weights=r2, minlength=n_buckets), fast)
+        tod = (np.asarray(times_ns, dtype=np.int64)[starts] // 60_000_000_000) % 1440
+        base = pd.Series(rv15).groupby(tod).transform(lambda x: x.shift(1).rolling(20, min_periods=5).mean()).to_numpy()
+        series['rv_tod'] = np.sqrt(_safe_ratio(rv15, np.where(np.isfinite(base), base, np.nan)))[usable]
 
 def build_vol_state(high: np.ndarray, low: np.ndarray, close: np.ndarray, open_: np.ndarray | None=None, *, measures: tuple[str, ...] | list[str]=('rv_ratio_30s',), rv_baseline_secs: int=86400, range_baseline_mins: int=60, shock_baseline_secs: int=3600, candle_secs: int=60, min_bars_since_close: int=1, elapsed_adjust: bool=False, use_cache: bool=True, times_ns: np.ndarray | None=None) -> VolState:
     high = np.asarray(high, dtype=np.float64)
@@ -239,6 +269,8 @@ def build_vol_state(high: np.ndarray, low: np.ndarray, close: np.ndarray, open_:
         per_b = _per_bucket_median(abs_r, bucket_idx, n_buckets)
         base = _rolling_median_baseline(per_b, sb)
         series['shock'] = _safe_ratio(abs_r, base[usable])
+    if want & {'atr_fs', 'park_ratio', 'rv_tod', 'er_15m'}:
+        _alt_vol_measures(series, want, high, low, close, r2, bucket_idx, n_buckets, usable, times_ns)
     if 'vol_expand_prev_day' in want:
         if times_ns is None:
             raise ValueError("build_vol_state: 'vol_expand_prev_day' requires times_ns (int64 epoch nanoseconds, ascending).")

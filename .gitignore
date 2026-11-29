@@ -7,3 +7,4 @@ runtime/sweeps/_results/
 *.npy
 *.npz
 *.parquet
+runtime/whitelist/_shadows/

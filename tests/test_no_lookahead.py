@@ -44,3 +44,24 @@ def test_no_lookahead():
 if __name__ == '__main__':
     test_no_lookahead()
     print('ok')
+
+
+def test_atr_1s_is_causal():
+    import numpy as np
+    from bt._engine.vp_multi_target_engine import build_atr_1s
+    h = np.array([1.0, 2, 3, 4, 50]); l = h - 1; c = h - 0.5
+    a = build_atr_1s(h, l, c, 2)
+    b = build_atr_1s(h[:4], l[:4], c[:4], 2)
+    assert np.allclose(a[:4], b) and a[4] == 1.5  # mean TR of bars 2-3; bar 4 spike (TR 46.5) excluded
+
+
+def test_orb_side_is_causal():
+    import numpy as np
+    from bt._engine.orb import ny_orb_side
+    rng = np.random.default_rng(0)
+    t = np.arange(np.datetime64('2025-01-06T13:00'), np.datetime64('2025-01-07T13:00'), np.timedelta64(1, 's')).astype('datetime64[ns]').astype(np.int64)
+    c = 2650 + np.cumsum(rng.normal(0, 0.05, len(t))); h = c + 0.02; l = c - 0.02
+    full = ny_orb_side(t, h, l, c, or_minutes=15)
+    cut = len(t) * 2 // 3
+    part = ny_orb_side(t[:cut], h[:cut], l[:cut], c[:cut], or_minutes=15)
+    assert full.any() and np.array_equal(full[:cut], part)  # later bars never change an earlier bar's side

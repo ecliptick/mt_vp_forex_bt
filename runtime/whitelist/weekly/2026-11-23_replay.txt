@@ -1,0 +1,3 @@
+﻿C:\coding\sniper_engine\runtime\whitelist\refit.py:40: UserWarning: Converting to Period representation will drop timezone information.
+  weeks = pd.date_range(pd.Timestamp(start, tz='UTC').to_period('W-SUN').start_time.tz_localize('UTC'), pd.Timestamp(end, tz='UTC'), freq='W-MON')
+replay n=13970 net=$2017 EV=$0.14 maxDD=$4045 sharpe=0.50 quarters={'2024Q2': -229, '2024Q3': 215, '2024Q4': -597, '2025Q1': 333, '2025Q2': 707, '2025Q3': 2881, '2025Q4': 1468, '2026Q1': 35, '2026Q2': -1126, '2026Q3': -605, '2026Q4': -1064} legs=14596

@@ -1,6 +1,11 @@
 # sniper_engine
 
+**Market data lives in `C:\data`, outside every repo** (search there if a path fails): `crypto\binance_um_aggtrades\raw` (BTCUSDT aggTrades), `crypto\aggtrades_daily` (weekly-fetched days), `crypto\cache\ticks`, `crypto\sweep_cache`; `forex\xauusd` (Dukascopy gold, `XAUUSD_S1_1y.parquet`), `forex\sweep_cache`, `forex\sweep_cache_fvg_book`. The old `ict_tier_v2\data\binance_um_aggtrades\raw` and `forex_wash\data` are links to it.
+
 Backtest engine for the SNIPER FVG strategy on XAUUSD (MT4/MT5), 0.01 lots × 100 oz = 1 oz per trade, 100× leverage.
+
+
+**Canon:** the canonical recipe's full-corpus result is published to the global `C:\coding\canon\<asset>\<strat>` (skill `/canon`, schema in its README). Re-publish after every promote.
 
 ## Workflow
 
@@ -16,7 +21,7 @@ Backtest engine for the SNIPER FVG strategy on XAUUSD (MT4/MT5), 0.01 lots × 10
 | `runtime/sweeps/cached_sweep.py` | the sweep driver |
 | `runtime/results/` | results registry (`results/index.json`, `results/runs/`) |
 
-Data: `C:\coding\ict_tier_v2\data\XAUUSD_S1_1y.parquet` (1s bars).
+Data: `C:\data\forex\xauusd\XAUUSD_S1_1y.parquet` (Dukascopy 1s bars, 2024-01-01 → 2026-11-16).
 
 ## Execution model
 
@@ -30,6 +35,7 @@ Data: `C:\coding\ict_tier_v2\data\XAUUSD_S1_1y.parquet` (1s bars).
 
 1. **Canonical = `bt/optimal_config.py`.** Every other number in this repo is stale until re-measured on the current code.
 2. **Judge on net profit**, over one continuous window. Never split execution by month. Aggregate at most daily.
+   **The whitelist is refit weekly (rolling); there is no fixed list.** Every `cached_sweep` cell builds its own shadow (same overrides, whitelist and cap off, 2024-01-01 → window end; cached in `runtime/whitelist/_shadows/`) and each Monday trades the keys picked from shadow trades closed before it. No trades before `--wf-start` (2024-04-01).
 3. **No placebos, no market-drift / passive-hold comparisons.**
 4. **A new knob lands in this order:** engine parameter → config constant → `build_engine_kwargs` (or the right builder) → its `_*_OVERRIDES_ALLOWED` set. A knob not on an allowlist raises `KeyError`.
 5. **No look-ahead.** Detector verdicts (`inverted_bar`, `superseded_bar`, `played_out_bar`, `expired_bar`) cover the whole file; only read one at bar `i` as `0 <= verdict_bar <= i`.
@@ -45,13 +51,13 @@ Data: `C:\coding\ict_tier_v2\data\XAUUSD_S1_1y.parquet` (1s bars).
 | stop | `sl_mode=hvn_lvn`, `sl_nth_hvn_n=1`, `sl_min_usd=0.94`, `sl_max_usd=15.0`, `sl_zone_mult=40` |
 | target | `tp_mode=hvn_single`, `nth_hvn_n=3`, `tp_zone_mult_fallback=200`, `swing_cap_pct=3.0`, rolling p95 cap on, `max_hold_secs=0` (lifespan off; contra-close keeps open trades low) |
 | trail | shorts: `trail_mode=combined`, k=2, activation=1×ATR1m, giveback=0.5 · longs: `trail_long_mode=giveback`, on at $10 profit, gives back 25% · `trail_sides=both` |
-| gates | `vol_state_min_range_norm=1.0`, `vol_state_min_expand_prev_day=1.0`, 38-key `structure_seq_whitelist` (weekly-refit rule: every `side|5 breaks` key with EV > 0 and ≥ 20 trades on the uncapped shadow, fit to 2026-07-15), `structure_gate` off |
+| gates | `vol_state_min_range_norm=1.0`, `vol_state_min_expand_prev_day=1.0`, weekly walk-forward `structure_seq_whitelist_schedule` (each Monday: every `side|5 breaks` key with EV > 0 and ≥ 20 trades among shadow trades closed before it), `structure_gate` off |
 | cost | `spread_usd=0.40` per oz round trip |
 | book | `trade_sides=both`, `conflict_policy=stack`, `max_same_dir_open=20`, `contra_close=True`, `contra_close_distance_usd=5.0` |
 | detector | `fvg_min_zone_usd=0.30`, 60s resample, `structure_pivot_len=9`, `vp_rows=200` |
 
-Baseline, full corpus 2024-01-01 → 2026-07-16, after $0.40 spread (2026-11-16): 11,770 trades, EV $0.913, net $10,748.68, max DD $929, Sharpe 2.22 (daily MTM). Contra-close legs: 657. **In-sample** (the list is fit on the same corpus).
-**Honest number, engine weekly walk-forward** (`cached_sweep --wf-shadow shadow.csv`: each Monday the engine trades the keys picked from shadow trades closed before it; scored 2024-04 → 2026-07, $0.40 spread, contra/cap live, 2026-11-16): 12,503 trades, EV $0.301, net $3,760, max DD $2,480, Sharpe 0.76.
+Old fixed-list baseline (in-sample, removed 2026-11-16): 11,770 trades, net $10,748.68. Not comparable to anything measured now.
+**Honest number, engine weekly walk-forward** (`cached_sweep`, the default now: each Monday the engine trades the keys picked from shadow trades closed before it; scored 2024-04 → 2026-07, $0.40 spread, contra/cap live, 2026-11-16): 12,503 trades, EV $0.301, net $3,760, max DD $2,480, Sharpe 0.76.
 Contra under the weekly refit (engine, own shadow per value): off $3,163 · **$5 $3,760** · $7.5 $3,342 · $10 $3,489 · $12.5 $3,566 · $15 $3,222. Roughly neutral; $5 kept.
 Rejected after cost: ATR-scaled SL ceiling (`sl_max_atr_mult` 6–20; 15× +$365 net but DD +43%, Sharpe 1.36 vs 1.61), structure gate without whitelist (−$2,421).
 
@@ -77,7 +83,6 @@ Mostly inactive, still live: `tp_zone_mult_fallback` (only bites well below 200)
 
 ## Whitelist refit (ported from `C:\coding\fvg_book`)
 
-`python -m runtime.whitelist.shadow --out shadow.csv` (whitelist off, `max_same_dir_open=0`, `--set knob=value` for a cell), then
-`python -m runtime.whitelist.refit shadow.csv --out keys.json` (`--min-n 20`). Prints walk-forward, no whitelist, the trades the walk-forward rejected
-(negative net = the filter removes losers, not just trades) and the in-sample list. Judge on the walk-forward; for any knob, run the engine with `--wf-shadow` on that knob's own shadow (the refit replay misses contra effects). Contra-close couples trades, so the cap replay is approximate here.
-To test an exit knob with the whitelist on: one shadow run per value, refit each.
+Automatic in `cached_sweep` (own shadow per cell). By hand: `python -m runtime.whitelist.shadow --out shadow.csv [--set knob=value]`, then
+`python -m runtime.whitelist.refit shadow.csv` (`--min-n 20`): prints walk-forward, no whitelist, and the trades the walk-forward rejected (negative net = the filter removes losers).
+`cached_sweep --wf-shadow shadow.csv` reuses one shadow for every cell (only valid if the knob does not change the shadow). Contra-close couples trades, so the refit walk-forward is approximate. Exact, without the engine: `python -m runtime.whitelist.replay nocontra.csv --keys-from shadow.csv --start 2024-01-01 --end <day>` replays a `--set contra_close=false` shadow through the weekly lists (at order placement), the per-side cap (placement and fill) and pro-rata contra-close, bar by bar in the engine's order. Equals the engine leg for leg (2026-11-23: Jun 2026 534 legs -$831.1116, Oct 2025 591 legs -$27.8902, 0 mismatches). The Monday retrain writes it to `weekly/<date>_replay.txt`.

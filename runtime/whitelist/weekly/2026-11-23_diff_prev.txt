@@ -1,0 +1,4 @@
+﻿
+structure: C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-22.json 32 keys -> C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-23.json 32 keys; kept 32, added 0, removed 0
+
+macd: C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-22.json 0 keys -> C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-23.json 0 keys; kept 0, added 0, removed 0

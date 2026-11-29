@@ -57,7 +57,7 @@ def walk_forward(T: pd.DataFrame, start: str, choose) -> pd.DataFrame:
 def main() -> None:
     ap = argparse.ArgumentParser(); ap.add_argument('shadow')
     ap.add_argument('--top', type=int, default=0); ap.add_argument('--min-n', type=int, default=20)
-    ap.add_argument('--wf-start', default='2024-04-01'); ap.add_argument('--out')
+    ap.add_argument('--wf-start', default='2024-04-01'); ap.add_argument('--out', help='json: the list the engine would trade from now on (keys picked on every trade that closed)')
     ap.add_argument('--cap', type=int, default=None, help='per-side open cap replayed on selected trades; default recipe MAX_SAME_DIR_OPEN, 0 = none')
     a = ap.parse_args()
     from bt import optimal_config as oc
@@ -76,15 +76,10 @@ def main() -> None:
         print('walk-forward either   ', stats(C(walk_forward(T, a.wf_start, lambda w: {c: one(T[T.exit_ns < w], c) for c in cols.values()}))))
     print('no whitelist          ', stats(C(T[T.entry_ns >= s])))
     wf = walk_forward(T, a.wf_start, lambda w: {'sig': one(T[T.exit_ns < w], 'sig')})
+    if a.out:  # same rule as weekly_schedule's next week; same {"structure", "macd"} format as the other repos
+        json.dump({name: sorted(one(T, col)) for name, col in {'structure': 'sig', 'macd': 'msig'}.items() if col in T.columns} | ({} if 'msig' in T.columns else {'macd': []}),
+                  open(a.out, 'w'), indent=1); print('->', a.out)
     print('rejected by walk-fwd  ', stats(T[(T.entry_ns >= s) & ~T.index.isin(wf.index)]), '(uncapped; negative net = the filter removes losers, not just trades)')
-    lists = {name: sorted(one(T, col)) for name, col in cols.items()}
-    on = pd.Series(False, index=T.index)
-    for name, col in cols.items():
-        on |= T[col].isin(lists[name])
-    print(f"current lists ({' + '.join(f'{len(v)} {k}' for k, v in lists.items())} keys, in-sample)", stats(C(T[on])))
-    keys = lists if len(lists) > 1 else lists['structure']
-    if a.out:
-        json.dump(keys, open(a.out, 'w'), indent=1); print('->', a.out)
 
 
 if __name__ == '__main__':

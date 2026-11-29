@@ -280,7 +280,7 @@ def _vp_fingerprint(raw_path: Path, params: dict) -> dict:
     return fp
 
 def _vp_cache_dir(raw_path: Path) -> Path:
-    cache_root = Path('notebooks/.cache') / raw_path.stem / 'vp'
+    cache_root = Path(r'C:\data\forex\sweep_cache') / raw_path.stem / 'vp'
     cache_root.mkdir(parents=True, exist_ok=True)
     return cache_root
 

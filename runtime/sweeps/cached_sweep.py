@@ -19,8 +19,8 @@ from bt.optimal_config import FOREX_CONTRACT_SIZE, FOREX_LOTS, STRICT_WICK_MIN_W
 from bt.vp_engine import run_vp_sniper_backtest_forex
 from bt._engine.timebase import to_ns_arr
 from runtime.results import registry
-DEFAULT_DATA = Path('C:\\coding\\ict_tier_v2\\data\\XAUUSD_S1_1y.parquet')
-CACHE_ROOT = _REPO_ROOT / 'notebooks' / '.cache'
+DEFAULT_DATA = Path(r'C:\data\forex\xauusd\XAUUSD_S1_1y.parquet')
+CACHE_ROOT = Path(r'C:\data\forex\sweep_cache')
 RESULTS_ROOT = _REPO_ROOT / 'runtime' / 'sweeps' / '_results'
 _TS_FMT = '%Y-%m-%dT%H:%M:%SZ'
 DETECTOR_KWARGS: dict[str, Any] = build_detector_kwargs()
@@ -258,7 +258,7 @@ class ArtifactCache:
         t5 = time.perf_counter()
         from bt._engine.vol_state import build_vol_state
         from bt._engine.timebase import to_ns_arr
-        vol_state = build_vol_state(bars['high'].to_numpy(dtype=np.float64), bars['low'].to_numpy(dtype=np.float64), bars['close'].to_numpy(dtype=np.float64), bars['open'].to_numpy(dtype=np.float64), measures=('vel_5m', 'vel_15m', 'range_norm_1m', 'wick_ratio', 'rv_ratio_30s', 'shock', 'vol_expand_prev_day'), times_ns=to_ns_arr(bars))
+        vol_state = build_vol_state(bars['high'].to_numpy(dtype=np.float64), bars['low'].to_numpy(dtype=np.float64), bars['close'].to_numpy(dtype=np.float64), bars['open'].to_numpy(dtype=np.float64), measures=('vel_5m', 'vel_15m', 'range_norm_1m', 'wick_ratio', 'rv_ratio_30s', 'shock', 'vol_expand_prev_day', 'atr_fs', 'park_ratio', 'rv_tod', 'er_15m'), times_ns=to_ns_arr(bars))
         t_vstate = time.perf_counter() - t5
         art = {'zones': zones, 'vp_set': vp_set, 'swing_cap': swing_cap, 'p95_cap': p95_cap, 'structure': structure, 'vol_state': vol_state, 'n_zones': len(zones), 'build_secs': {'zones': t_zones, 'vp_set': t_vp, 'swing_cap': t_swing, 'p95_cap': t_p95, 'structure': t_struct, 'vol_state': t_vstate}, 'vp_overrides': dict(self.vp_overrides), 'vp_kwargs': dict(self.vp_kwargs), '_cache_hit': False, '_load_secs': 0.0}
         tmp = self.path.with_suffix('.tmp')
@@ -302,7 +302,29 @@ def run_cell(*, knob: str, value: Any, idx: int, bars, artifacts: dict, notebook
     with open(out_path, 'w', encoding='utf-8') as fh:
         json.dump(record, fh, indent=2)
     record['_json_path'] = str(out_path)
+    if CANON_STRAT:
+        _publish_canon(result, bars, record)
     return record
+
+CANON_ARGS = None
+CANON_STRAT = ''  # set by --canon: publish this cell to C:\coding\canon\gold\<name>
+
+def _publish_canon(result, bars, record) -> None:
+    args = CANON_ARGS
+    import sys as _sys
+    _sys.path.insert(0, r'C:\coding\canon')
+    import canon
+    from bt._engine.timebase import to_ns_arr
+    T = pd.DataFrame([dict(entry_id=t.trade_id, side=int(t.direction), qty=float(t.qty_oz), entry_time_ns=int(t.entry_time_ns), exit_time_ns=int(t.exit_time_ns), entry_price=float(t.entry_price), exit_price=float(t.exit_price), gross_usd=float(t.pnl_gross_usd), cost_usd=float(t.pnl_gross_usd) - float(t.pnl_net_usd), net_usd=float(t.pnl_net_usd), exit_reason=t.exit_reason) for t in result.trades])
+    T = T[T.entry_time_ns >= pd.Timestamp(args.wf_start, tz='UTC').value]
+    ts = pd.to_datetime(to_ns_arr(bars), utc=True)
+    close = pd.Series(bars['close'].to_numpy(np.float64), index=ts)
+    day_close = close.groupby(ts.normalize()).last()
+    day_close = day_close[day_close.index >= pd.Timestamp(args.wf_start, tz='UTC')]
+    import bt.optimal_config as oc
+    cfg = {k: getattr(oc, k) for k in dir(oc) if k.isupper() and isinstance(getattr(oc, k), (int, float, str, bool))}
+    m = canon.publish('gold', CANON_STRAT, T, day_close=day_close, manifest=dict(repo=str(Path(__file__).resolve().parents[2]), config=cfg, overrides=record['overrides_vs_canonical'], data=str(args.data), window=[args.wf_start, args.end], cost=f"${cfg.get('SPREAD_USD')}/oz round trip", whitelist='weekly walk-forward, own shadow', run_record=record.get('_json_path')))
+    print(f"  canon -> gold/{CANON_STRAT}: n={m['n_entries']} net=${m['net_usd']:,.0f} sharpe_mtm={m['sharpe_mtm']}")
 
 def _parse_grid_values(vals: str) -> list[Any]:
     parsed: list[Any] = []
@@ -349,11 +371,14 @@ def main() -> None:
     ap.add_argument('--scope', type=str, default='', help='Scope label; defaults to a label derived from dates.')
     ap.add_argument('--notebook', type=str, default='')
     ap.add_argument('--no-cache', action='store_true', help='Ignore any on-disk artifact cache.')
-    ap.add_argument('--wf-shadow', type=Path, default=None, help='Uncapped shadow CSV (runtime.whitelist.shadow). Runs every cell with a weekly walk-forward whitelist refit from it instead of the fixed list.')
+    ap.add_argument('--wf-shadow', type=Path, default=None, help='Use this one shadow CSV for every cell instead of building each cell its own shadow (default).')
     ap.add_argument('--wf-start', type=str, default='2024-04-01', help='First refit Monday; no trades before it.')
     ap.add_argument('--wf-min-n', type=int, default=20)
+    ap.add_argument('--canon', default='', help='publish the (single) cell to the global canon under gold/<name>')
     ap.add_argument('--i-know', action='store_true', help="APPROVAL GATE. A window longer than one month prints its estimated cost and EXITS without running unless this flag is passed. The flag means 'the human has been asked'.")
     args = ap.parse_args()
+    global CANON_STRAT, CANON_ARGS
+    CANON_STRAT, CANON_ARGS = args.canon, args
     if not args.data.exists():
         raise SystemExit(f'data file not found: {args.data}')
     from runtime.sweeps.cost_estimate import DEFAULT_END, DEFAULT_START
@@ -368,12 +393,28 @@ def main() -> None:
         e = (args.end or 'end').replace('-', '')
         scope = f'{args.data.stem}__{s}_{e}'
     notebook = args.notebook or ('canonical_run' if args.knob == '_canonical' else args.knob)
-    wl_schedule = None
-    if args.wf_shadow is not None:
-        from runtime.whitelist.refit import weekly_schedule
-        wl_schedule = weekly_schedule(pd.read_csv(args.wf_shadow), args.wf_start, args.end, min_n=args.wf_min_n)
-        notebook = f'{notebook}|wf:{args.wf_shadow.stem}:min{args.wf_min_n}:{args.wf_start}'
-        print(f'weekly whitelist: {len(wl_schedule[0])} weeks from {args.wf_start}, keys/week median {int(np.median([len(k) for k in wl_schedule[1]]))}, shadow {args.wf_shadow}')
+    from runtime.whitelist.refit import weekly_schedule
+    fixed_shadow = pd.read_csv(args.wf_shadow) if args.wf_shadow is not None else None
+    notebook = f"{notebook}|wf:{args.wf_shadow.stem if fixed_shadow is not None else 'own'}:min{args.wf_min_n}:{args.wf_start}"
+
+    def _cell_schedule(engine_over, vp_over, det_over, st_over, sw_over):
+        """Weekly whitelist from this cell's own shadow (whitelist and cap off, corpus start -> window end), cached on disk."""
+        T = fixed_shadow
+        if T is None:
+            import hashlib, json as _json
+            from runtime.whitelist.shadow import CORPUS_START, SHADOW_DIR, shadow_trades
+            key = _json.dumps([engine_over, vp_over, det_over, st_over, sw_over, args.end, registry.source_fingerprint(_ARTIFACT_SOURCES + ('bt/_engine/vp_multi_target_engine.py',))], sort_keys=True, default=str)
+            path = SHADOW_DIR / f"{hashlib.sha1(key.encode()).hexdigest()[:16]}.csv"
+            if path.exists():
+                T = pd.read_csv(path)
+            else:
+                t0 = time.perf_counter()
+                T = shadow_trades(CORPUS_START, args.end, engine_over, vp_over=vp_over, det_over=det_over, st_over=st_over, sw_over=sw_over)
+                SHADOW_DIR.mkdir(exist_ok=True); T.to_csv(path, index=False)
+                print(f'  shadow built: {len(T)} trades in {time.perf_counter() - t0:.0f}s -> {path.name}')
+        sched = weekly_schedule(T, args.wf_start, args.end, min_n=args.wf_min_n)
+        print(f'  weekly whitelist: {len(sched[0])} weeks from {args.wf_start}, keys/week median {int(np.median([len(k) for k in sched[1]] or [0]))}')
+        return sched
     grid_specs: list[tuple[str, list[Any]]] = []
     if args.knobs.strip():
         grid_specs = _parse_grid_specs(args.knobs)
@@ -462,8 +503,7 @@ def main() -> None:
         over_desc = ', '.join((f'{k}={v}' for k, v in merged.items()))
         print(f'\n-- cell {idx}: {over_desc} --', flush=True)
         art = _build_artifacts(vp_over, det_over, st_over)
-        if wl_schedule is not None:
-            art = {**art, 'wl_schedule': wl_schedule}
+        art = {**art, 'wl_schedule': _cell_schedule(engine_over, vp_over, det_over, st_over, sw_over)}
         if sw_over:
             from bt._engine.swing_cap import build_daily_swing
             art = {**art, 'swing_cap': build_daily_swing(bars, **build_swing_kwargs(**sw_over))}
