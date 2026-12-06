@@ -1,0 +1,5 @@
+﻿
+structure: C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-23.json 32 keys -> C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-30.json 31 keys; kept 31, added 0, removed 1
+  - long|CBcbb       555 trades  EV $  -0.03  net $  -14.79  rank -
+
+macd: C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-23.json 0 keys -> C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-30.json 0 keys; kept 0, added 0, removed 0

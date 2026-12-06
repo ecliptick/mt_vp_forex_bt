@@ -1,6 +1,6 @@
 {
   "schema": "results-index/1",
-  "updated_utc": "2026-11-29T22:19:00Z",
+  "updated_utc": "2026-12-06T00:23:41Z",
   "runs": [
     {
       "run_id": "sweep_cell-2a0936ad896b15ee__nocommit__20261104T112333Z",
@@ -8065,6 +8065,186 @@
       },
       "path": "results/runs/sweep_cell-f9c2deb1fbf56f8a__a1369de__20261129T221900Z.json",
       "parent_fp": "f9c2deb1fbf56f8a"
+    },
+    {
+      "run_id": "sweep_cell-b99cebb32c5372d5__fd07768__20261205T171923Z",
+      "kind": "sweep_cell",
+      "config_fp": "b99cebb32c5372d5",
+      "ts_utc": "2026-12-05T17:19:23Z",
+      "commit": "fd077682badf7941d16e50c1f9557ce6a8d60456",
+      "commit_short": "fd07768",
+      "dirty": true,
+      "branch": "master",
+      "src_fp": "b90c3d73b0eb6109",
+      "params": {
+        "knob": "_multi",
+        "value": {},
+        "overrides": {},
+        "scope": "XAUUSD_S1_1y__20250101_20250201",
+        "start": "2025-01-01",
+        "end": "2025-02-01",
+        "data": "C:\\data\\forex\\xauusd\\XAUUSD_S1_1y.parquet",
+        "notebook": "canonical_run|wf:own:min20:2024-04-01"
+      },
+      "summary": {
+        "n_trades": 211,
+        "hit_rate": 0.6729857819905213,
+        "gross": 273.0830153576765,
+        "net": 198.68301535767648,
+        "gross_per_leg": 1.294232,
+        "profit_factor": 1.2619537226697524,
+        "sharpe_mtm": 1.5693340363344463,
+        "sharpe_daily": 1.396730112396804,
+        "trades_per_day": 7.089664988595729,
+        "max_drawdown_usd": 384.54270392803596,
+        "wall_secs": 6.24
+      },
+      "path": "results/runs/sweep_cell-b99cebb32c5372d5__fd07768__20261205T171923Z.json",
+      "parent_fp": "b99cebb32c5372d5"
+    },
+    {
+      "run_id": "sweep_cell-b99cebb32c5372d5__fd07768__20261205T172002Z",
+      "kind": "sweep_cell",
+      "config_fp": "b99cebb32c5372d5",
+      "ts_utc": "2026-12-05T17:20:02Z",
+      "commit": "fd077682badf7941d16e50c1f9557ce6a8d60456",
+      "commit_short": "fd07768",
+      "dirty": true,
+      "branch": "master",
+      "src_fp": "b90c3d73b0eb6109",
+      "params": {
+        "knob": "_multi",
+        "value": {},
+        "overrides": {},
+        "scope": "XAUUSD_S1_1y__20250101_20250201",
+        "start": "2025-01-01",
+        "end": "2025-02-01",
+        "data": "C:\\data\\forex\\xauusd\\XAUUSD_S1_1y.parquet",
+        "notebook": "canonical_run|wf:own:min20:2024-04-01"
+      },
+      "summary": {
+        "n_trades": 211,
+        "hit_rate": 0.6729857819905213,
+        "gross": 273.0830153576765,
+        "net": 198.68301535767648,
+        "gross_per_leg": 1.294232,
+        "profit_factor": 1.2619537226697524,
+        "sharpe_mtm": 1.5693340363344463,
+        "sharpe_daily": 1.396730112396804,
+        "trades_per_day": 7.089664988595729,
+        "max_drawdown_usd": 384.54270392803596,
+        "wall_secs": 5.08
+      },
+      "path": "results/runs/sweep_cell-b99cebb32c5372d5__fd07768__20261205T172002Z.json",
+      "parent_fp": "b99cebb32c5372d5"
+    },
+    {
+      "run_id": "sweep_cell-be17cc18ad1975fc__fd07768__20261205T174037Z",
+      "kind": "sweep_cell",
+      "config_fp": "be17cc18ad1975fc",
+      "ts_utc": "2026-12-05T17:40:37Z",
+      "commit": "fd077682badf7941d16e50c1f9557ce6a8d60456",
+      "commit_short": "fd07768",
+      "dirty": true,
+      "branch": "master",
+      "src_fp": "b90c3d73b0eb6109",
+      "params": {
+        "knob": "_multi",
+        "value": {},
+        "overrides": {},
+        "scope": "XAUUSD_S1_1y__20260917_20261116",
+        "start": "2026-09-17",
+        "end": "2026-11-16",
+        "data": "C:\\data\\forex\\xauusd\\XAUUSD_S1_1y.parquet",
+        "notebook": "canonical_run|wf:own:min20:2024-04-01"
+      },
+      "summary": {
+        "n_trades": 949,
+        "hit_rate": 0.5542676501580611,
+        "gross": -870.641672173131,
+        "net": -1232.6416721731312,
+        "gross_per_leg": -0.917431,
+        "profit_factor": 0.758606586735129,
+        "sharpe_mtm": -4.020358845463993,
+        "sharpe_daily": -4.505081029736876,
+        "trades_per_day": 16.52109838417091,
+        "max_drawdown_usd": 1575.8360394236483,
+        "wall_secs": 11.52
+      },
+      "path": "results/runs/sweep_cell-be17cc18ad1975fc__fd07768__20261205T174037Z.json",
+      "parent_fp": "be17cc18ad1975fc"
+    },
+    {
+      "run_id": "sweep_cell-be17cc18ad1975fc__fd07768__20261205T220754Z",
+      "kind": "sweep_cell",
+      "config_fp": "be17cc18ad1975fc",
+      "ts_utc": "2026-12-05T22:07:54Z",
+      "commit": "fd077682badf7941d16e50c1f9557ce6a8d60456",
+      "commit_short": "fd07768",
+      "dirty": true,
+      "branch": "master",
+      "src_fp": "b90c3d73b0eb6109",
+      "params": {
+        "knob": "_multi",
+        "value": {},
+        "overrides": {},
+        "scope": "XAUUSD_S1_1y__20260917_20261116",
+        "start": "2026-09-17",
+        "end": "2026-11-16",
+        "data": "C:\\data\\forex\\xauusd\\XAUUSD_S1_1y.parquet",
+        "notebook": "canonical_run|wf:own:min20:2024-04-01"
+      },
+      "summary": {
+        "n_trades": 949,
+        "hit_rate": 0.5542676501580611,
+        "gross": -870.641672173131,
+        "net": -1232.6416721731312,
+        "gross_per_leg": -0.917431,
+        "profit_factor": 0.758606586735129,
+        "sharpe_mtm": -4.020358845463993,
+        "sharpe_daily": -4.505081029736876,
+        "trades_per_day": 16.52109838417091,
+        "max_drawdown_usd": 1575.8360394236483,
+        "wall_secs": 12.62
+      },
+      "path": "results/runs/sweep_cell-be17cc18ad1975fc__fd07768__20261205T220754Z.json",
+      "parent_fp": "be17cc18ad1975fc"
+    },
+    {
+      "run_id": "sweep_cell-76bada908b00fe8f__fd07768__20261206T002341Z",
+      "kind": "sweep_cell",
+      "config_fp": "76bada908b00fe8f",
+      "ts_utc": "2026-12-06T00:23:41Z",
+      "commit": "fd077682badf7941d16e50c1f9557ce6a8d60456",
+      "commit_short": "fd07768",
+      "dirty": true,
+      "branch": "master",
+      "src_fp": "b90c3d73b0eb6109",
+      "params": {
+        "knob": "_multi",
+        "value": {},
+        "overrides": {},
+        "scope": "XAUUSD_S1_1y__20240401_20261116",
+        "start": "2024-04-01",
+        "end": "2026-11-16",
+        "data": "C:\\data\\forex\\xauusd\\XAUUSD_S1_1y.parquet",
+        "notebook": "canonical_run|wf:own:min20:2024-04-01"
+      },
+      "summary": {
+        "n_trades": 14370,
+        "hit_rate": 0.6142658315935978,
+        "gross": 6599.212031946412,
+        "net": 1066.0120319464088,
+        "gross_per_leg": 0.459235,
+        "profit_factor": 1.0162303016427483,
+        "sharpe_mtm": 0.20190006656671522,
+        "sharpe_daily": 0.20065235240727564,
+        "trades_per_day": 15.037351389084492,
+        "max_drawdown_usd": 4133.294913833423,
+        "wall_secs": 61.73
+      },
+      "path": "results/runs/sweep_cell-76bada908b00fe8f__fd07768__20261206T002341Z.json",
+      "parent_fp": "76bada908b00fe8f"
     }
   ]
 }

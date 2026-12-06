@@ -1,0 +1,5 @@
+﻿cap 20 per side
+walk-forward structure n=14056 net=$1000 EV=$0.07 maxDD=$4438 sharpe=0.25 quarters={'2024Q2': -273, '2024Q3': 148, '2024Q4': -667, '2025Q1': 290, '2025Q2': 440, '2025Q3': 2715, '2025Q4': 1491, '2026Q1': -228, '2026Q2': -1167, '2026Q3': -645, '2026Q4': -1104}
+no whitelist           n=41806 net=$-13383 EV=$-0.32 maxDD=$13709 sharpe=-2.20 quarters={'2024Q2': -1687, '2024Q3': -488, '2024Q4': -1069, '2025Q1': 751, '2025Q2': -1215, '2025Q3': 2340, '2025Q4': 615, '2026Q1': -2979, '2026Q2': -4361, '2026Q3': -1748, '2026Q4': -3542}
+-> C:\coding\sniper_engine\runtime\whitelist\weekly\2026-11-30.json
+rejected by walk-fwd   n=27955 net=$-14529 EV=$-0.52 maxDD=$14607 sharpe=-4.09 quarters={'2024Q2': -1567, '2024Q3': -1026, '2024Q4': -368, '2025Q1': 537, '2025Q2': -1655, '2025Q3': -74, '2025Q4': -914, '2026Q1': -2750, '2026Q2': -3195, '2026Q3': -1086, '2026Q4': -2429} (uncapped; negative net = the filter removes losers, not just trades)

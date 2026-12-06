@@ -973,7 +973,8 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                 if not _fill:
                     _still_pending.append(po)
                     continue
-                _e = po.entry_price
+                # next_open is a market fill: book the bar's open, not the zone-edge limit price.
+                _e = float(b_open) if entry_fill_model == ENTRY_FILL_NEXT_OPEN else po.entry_price
                 _d = po.direction
                 _zw = po.zone_width
                 _atr_v = float(atr[i]) if atr is not None and i < len(atr) else 0.0
