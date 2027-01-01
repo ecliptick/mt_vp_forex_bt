@@ -18,10 +18,20 @@ Backtest engine for the SNIPER FVG strategy on XAUUSD (MT4/MT5), 0.01 lots × 10
 | `bt/_engine/` | the engine: FVG detector, market structure, volume profile, vol state, caps, bar loop |
 | `bt/vp_engine.py` | XAUUSD sizing wrapper (`qty_oz = lots × contract_size`) |
 | `bt/optimal_config.py` | **the canonical recipe** — the only place a parameter value lives |
+| `bt/recipes.py`, `bt/recipes.json` | strategy names -> settings; every named strategy of this repo |
 | `runtime/sweeps/cached_sweep.py` | the sweep driver |
+| `runtime/sweeps/strategy_map.py` | 167k-run replay grid (entries, stops, targets, trails, whitelist, cap, contra-close) and `_results/strategy_map.html` (`strategy-map` skill). `--rebuild` after an engine change (~35 min), `--check N` compares N runs with the engine. Gate and trail settings are read from `bt/optimal_config.py`, but `CANON` is written by hand: update it after a promote |
 | `runtime/results/` | results registry (`results/index.json`, `results/runs/`) |
 
 Data: `C:\data\forex\xauusd\XAUUSD_S1_1y.parquet` (Dukascopy 1s bars, 2024-01-01 → 2026-11-16).
+
+## Strategy names
+
+Every strategy on the map has a permanent name (`python ~/.claude/skills/strategy-map/names.py <word>` looks one up). Never rename or reuse one.
+Run one: `python -m runtime.sweeps.cached_sweep --recipe <name> --start 2024-01-01 --end <end> --i-know`, or set `RECIPE=<name>` for any script. Unset = the canonical recipe.
+The weekly whitelist is built from that strategy's own shadow, as for every cell, so there is no list to fit or commit. Strategies with `Whitelist: None` trade every signature from `--wf-start`.
+Rebuilding the map updates `bt/recipes.json`; commit it. The labels and settings in `bt/recipes.py` are what the names stand for: never change them.
+Backtest only: this repo has no live code. Promoting a name = copying its settings into `bt/optimal_config.py`, the user's call; then update `CANON` in the map and `CANONICAL` in `tests/test_recipes.py`.
 
 ## Execution model
 

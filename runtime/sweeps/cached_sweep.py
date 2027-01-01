@@ -13,9 +13,11 @@ from typing import Any, Iterable, Sequence
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+import os
+os.environ['RECIPE'] = next((b for a, b in zip(sys.argv, sys.argv[1:]) if a == '--recipe'), os.environ.get('RECIPE', ''))  # bt.optimal_config reads it when imported below
 import numpy as np
 import pandas as pd
-from bt.optimal_config import FOREX_CONTRACT_SIZE, FOREX_LOTS, STRICT_WICK_MIN_WICK_PRICE_PCT, _DETECTOR_OVERRIDES_ALLOWED as _DETECTOR_OA_FROM_OPT, _STRUCTURE_OVERRIDES_ALLOWED as _STRUCTURE_OA_FROM_OPT, build_detector_kwargs, build_engine_kwargs, build_p95_kwargs, build_structure_kwargs, build_swing_kwargs, build_vp_kwargs
+from bt.optimal_config import RECIPE, WEEKLY_WHITELIST, FOREX_CONTRACT_SIZE, FOREX_LOTS, STRICT_WICK_MIN_WICK_PRICE_PCT, _DETECTOR_OVERRIDES_ALLOWED as _DETECTOR_OA_FROM_OPT, _STRUCTURE_OVERRIDES_ALLOWED as _STRUCTURE_OA_FROM_OPT, build_detector_kwargs, build_engine_kwargs, build_p95_kwargs, build_structure_kwargs, build_swing_kwargs, build_vp_kwargs
 from bt.vp_engine import run_vp_sniper_backtest_forex
 from bt._engine.timebase import to_ns_arr
 from runtime.results import registry
@@ -295,8 +297,8 @@ def run_cell(*, knob: str, value: Any, idx: int, bars, artifacts: dict, notebook
     result, diag = run_vp_sniper_backtest_forex(bars=bars, zones=artifacts['zones'], vp_set=artifacts['vp_set'], lots=FOREX_LOTS, contract_size=FOREX_CONTRACT_SIZE, engine_kwargs=ek, record_equity_curve=record_curve)
     wall = time.perf_counter() - t0
     metrics = compute_metrics(result, bars)
-    record = {'ts_utc': datetime.now(timezone.utc).strftime(_TS_FMT), 'notebook': notebook, 'knob': knob, 'value': _clean(value), 'cell_idx': idx, 'scope': [scope], 'engine': 'vp_multi_target', 'wall_secs': wall, 'cache_hit': cache_hit, 'n_bars': int(len(bars)), 'metrics': _clean(metrics), 'engine_diag': _clean({'signals_emitted': diag.get('signals_emitted'), 'signals_accounted': diag.get('signals_accounted'), 'signals_unaccounted': diag.get('signals_unaccounted'), 'gate_breakdown': diag.get('gate_breakdown'), 'order_lifecycle': diag.get('order_lifecycle'), 'entry_fill_model': diag.get('entry_fill_model'), 'fill_model': diag.get('fill_model'), 'structure_gate': diag.get('structure_gate')}), 'overrides_vs_canonical': _clean({**engine_over, **vp_over, **det_over, **st_over})}
-    out_dir = RESULTS_ROOT / knob
+    record = {'ts_utc': datetime.now(timezone.utc).strftime(_TS_FMT), 'notebook': notebook, 'knob': knob, 'value': _clean(value), 'recipe': RECIPE, 'cell_idx': idx, 'scope': [scope], 'engine': 'vp_multi_target', 'wall_secs': wall, 'cache_hit': cache_hit, 'n_bars': int(len(bars)), 'metrics': _clean(metrics), 'engine_diag': _clean({'signals_emitted': diag.get('signals_emitted'), 'signals_accounted': diag.get('signals_accounted'), 'signals_unaccounted': diag.get('signals_unaccounted'), 'gate_breakdown': diag.get('gate_breakdown'), 'order_lifecycle': diag.get('order_lifecycle'), 'entry_fill_model': diag.get('entry_fill_model'), 'fill_model': diag.get('fill_model'), 'structure_gate': diag.get('structure_gate')}), 'overrides_vs_canonical': _clean({**engine_over, **vp_over, **det_over, **st_over})}
+    out_dir = RESULTS_ROOT / knob / RECIPE
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f'{scope}__cell_{idx}.json'
     with open(out_path, 'w', encoding='utf-8') as fh:
@@ -374,11 +376,14 @@ def main() -> None:
     ap.add_argument('--wf-shadow', type=Path, default=None, help='Use this one shadow CSV for every cell instead of building each cell its own shadow (default).')
     ap.add_argument('--wf-start', type=str, default='2024-04-01', help='First refit Monday; no trades before it.')
     ap.add_argument('--wf-min-n', type=int, default=20)
+    ap.add_argument('--recipe', help='strategy name in bt/recipes.json; default: the RECIPE environment variable, else the canonical recipe')
     ap.add_argument('--canon', default='', help='publish the (single) cell to the global canon under gold/<name>')
     ap.add_argument('--i-know', action='store_true', help="APPROVAL GATE. A window longer than one month prints its estimated cost and EXITS without running unless this flag is passed. The flag means 'the human has been asked'.")
     args = ap.parse_args()
     global CANON_STRAT, CANON_ARGS
     CANON_STRAT, CANON_ARGS = args.canon, args
+    if CANON_STRAT and RECIPE:
+        raise SystemExit('--canon publishes the canonical recipe only: unset RECIPE')
     if not args.data.exists():
         raise SystemExit(f'data file not found: {args.data}')
     from runtime.sweeps.cost_estimate import DEFAULT_END, DEFAULT_START
@@ -403,7 +408,7 @@ def main() -> None:
         if T is None:
             import hashlib, json as _json
             from runtime.whitelist.shadow import CORPUS_START, SHADOW_DIR, shadow_trades
-            key = _json.dumps([engine_over, vp_over, det_over, st_over, sw_over, args.end, registry.source_fingerprint(_ARTIFACT_SOURCES + ('bt/_engine/vp_multi_target_engine.py',))], sort_keys=True, default=str)
+            key = _json.dumps([engine_over, vp_over, det_over, st_over, sw_over, args.end, RECIPE, registry.source_fingerprint(_ARTIFACT_SOURCES + ('bt/_engine/vp_multi_target_engine.py',))], sort_keys=True, default=str)
             path = SHADOW_DIR / f"{hashlib.sha1(key.encode()).hexdigest()[:16]}.csv"
             if path.exists():
                 T = pd.read_csv(path)
@@ -412,6 +417,9 @@ def main() -> None:
                 T = shadow_trades(CORPUS_START, args.end, engine_over, vp_over=vp_over, det_over=det_over, st_over=st_over, sw_over=sw_over)
                 SHADOW_DIR.mkdir(exist_ok=True); T.to_csv(path, index=False)
                 print(f'  shadow built: {len(T)} trades in {time.perf_counter() - t0:.0f}s -> {path.name}')
+        if not WEEKLY_WHITELIST:
+            print(f'  no whitelist: every signature from {args.wf_start}')
+            return [pd.Timestamp(args.wf_start, tz='UTC').value], [sorted(T.sig.unique())]
         sched = weekly_schedule(T, args.wf_start, args.end, min_n=args.wf_min_n)
         print(f'  weekly whitelist: {len(sched[0])} weeks from {args.wf_start}, keys/week median {int(np.median([len(k) for k in sched[1]] or [0]))}')
         return sched
@@ -453,6 +461,7 @@ def main() -> None:
         sw_cell = {_k: overrides.pop(_k) for _k in _SWING_SWEEP_KEYS if _k in overrides}
         cells.append((*_partition(overrides), st_cell, sw_cell))
     print(f'== cached sweep ==')
+    print(f"recipe  : {RECIPE or 'canonical'}")
     print(f'data    : {args.data}')
     print(f'scope   : {scope}')
     print(f'knob    : {args.knob}')
@@ -514,7 +523,7 @@ def main() -> None:
             rec = run_cell(knob='_multi', value=merged, idx=idx, bars=bars, artifacts=art, notebook=notebook, scope=scope, cache_hit=art['_cache_hit'], extra_engine_kwargs=engine_over, vp_overrides=vp_over, detector_overrides=det_over, structure_overrides=st_over)
         records.append(rec)
         m = rec['metrics']
-        registry.record_run(kind='sweep_cell', params={'knob': rec['knob'], 'value': rec['value'], 'overrides': rec['overrides_vs_canonical'], 'scope': scope, 'start': args.start, 'end': args.end, 'data': str(args.data), 'notebook': notebook}, summary={'n_trades': m.get('n_trades'), 'hit_rate': m.get('hit_rate'), 'gross': m.get('total_pnl_gross_usd'), 'net': m.get('total_pnl_net_usd'), 'gross_per_leg': None if not m.get('n_trades') else round(float(m.get('total_pnl_gross_usd') or 0.0) / float(m['n_trades']), 6), 'profit_factor': m.get('profit_factor'), 'sharpe_mtm': m.get('sharpe_mtm'), 'sharpe_daily': m.get('sharpe_daily'), 'trades_per_day': m.get('trades_per_day'), 'max_drawdown_usd': m.get('max_drawdown_usd'), 'wall_secs': round(float(rec.get('wall_secs') or 0.0), 2)}, payload=rec, src_fp=registry.source_fingerprint(_ARTIFACT_SOURCES))
+        registry.record_run(kind='sweep_cell', params={'knob': rec['knob'], 'value': rec['value'], 'overrides': rec['overrides_vs_canonical'], 'scope': scope, 'start': args.start, 'end': args.end, 'data': str(args.data), 'notebook': notebook, **({'recipe': RECIPE} if RECIPE else {})}, summary={'n_trades': m.get('n_trades'), 'hit_rate': m.get('hit_rate'), 'gross': m.get('total_pnl_gross_usd'), 'net': m.get('total_pnl_net_usd'), 'gross_per_leg': None if not m.get('n_trades') else round(float(m.get('total_pnl_gross_usd') or 0.0) / float(m['n_trades']), 6), 'profit_factor': m.get('profit_factor'), 'sharpe_mtm': m.get('sharpe_mtm'), 'sharpe_daily': m.get('sharpe_daily'), 'trades_per_day': m.get('trades_per_day'), 'max_drawdown_usd': m.get('max_drawdown_usd'), 'wall_secs': round(float(rec.get('wall_secs') or 0.0), 2)}, payload=rec, src_fp=registry.source_fingerprint(_ARTIFACT_SOURCES))
         print(f"   trades={m['n_trades']:>6}  signals={m['n_signals_emitted']:>8}  net=${m['total_pnl_net_usd']:>10.2f}  EV=${m['ev_per_trade_usd']:>8.3f}  sharpe_mtm={(m['sharpe_mtm'] or 0.0):.2f}  sharpe_daily={(m['sharpe_daily'] or 0.0):.2f}  hit={m['hit_rate']:.3f}  maxDD=${m['max_drawdown_usd']:>9.2f}  PF={(m['profit_factor'] if m['profit_factor'] is None else round(m['profit_factor'], 2))}  {rec['wall_secs']:.1f}s")
         print(f"   exits: {m['exit_reason_breakdown']}")
         print(f"   -> {rec['_json_path']}")

@@ -709,6 +709,8 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
         raise ValueError(f'trail_atr_src={trail_atr_src!r} must be 1m or 1s')
     _trail_on = str(trail_mode).lower().strip() not in ('', 'off', 'none', 'disabled')
     _trail_sides = str(trail_sides).lower().strip()
+    if trade_sides not in ('both', 'long', 'short'):
+        raise ValueError(f"trade_sides must be 'both', 'long' or 'short', got {trade_sides!r}")
     if _trail_sides not in ('both', 'long', 'short'):
         raise ValueError(f"trail_sides must be 'both', 'long' or 'short', got {trail_sides!r}")
     _trail_on_long = _trail_on and _trail_sides in ('both', 'long')
@@ -876,7 +878,7 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                         else:
                             entry_price = float(zone.zone_low)
                         res.n_structure_seq_flipped += 1
-                if trade_sides == 'long' and direction < 0:
+                if trade_sides != 'both' and (direction > 0) != (trade_sides == 'long'):
                     res.n_dropped_sides += 1
                     continue
                 if _orb is not None and int(_orb[i]) != direction:
@@ -933,7 +935,7 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                     else:
                         entry_price = float(zone.zone_low)
                     res.n_structure_seq_flipped += 1
-            if trade_sides == 'long' and direction < 0:
+            if trade_sides != 'both' and (direction > 0) != (trade_sides == 'long'):
                 res.n_dropped_sides += 1
                 continue
             if _orb is not None and int(_orb[i]) != direction:
