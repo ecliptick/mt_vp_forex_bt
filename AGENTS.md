@@ -31,6 +31,10 @@ Every strategy on the map has a permanent name (`python ~/.claude/skills/strateg
 Run one: `python -m runtime.sweeps.cached_sweep --recipe <name> --start 2024-01-01 --end <end> --i-know`, or set `RECIPE=<name>` for any script. Unset = the canonical recipe.
 The weekly whitelist is built from that strategy's own shadow, as for every cell, so there is no list to fit or commit. Strategies with `Whitelist: None` trade every signature from `--wf-start`.
 Rebuilding the map updates `bt/recipes.json`; commit it. The labels and settings in `bt/recipes.py` are what the names stand for: never change them.
+
+**Deploying:** read `C:\coding\sniper_ob_engulf_engine_forex\HANDOFF.md` first; `bt/` alone does not build its inputs.
+
+**Swaps (2 or 4 strategies, one per side and volatility state, 2027-01-02).** `bt/swaps.json` holds them, `RECIPE=<swap>:<1 to 4>` loads one slot, `python -m runtime.sweeps.swap <name>` runs all and adds them up. Each slot is its own book. `vol_regime` (read at the fill) and `size_stop_risk_usd` are engine settings; `Lots` in a slot sets its size. How it works and what is missing live: AGENTS.md of `sniper_ob_engulf_engine_forex`, section Running a swap. Engine against map on `example_best_per_regime`, 2024-01-01 to 2026-12-11: 6,563 trades in both, $25,634.83 / $25,635.25, max DD $1,462; $20,718 of it in 2026, and picked in hindsight.
 Backtest only: this repo has no live code. Promoting a name = copying its settings into `bt/optimal_config.py`, the user's call; then update `CANON` in the map and `CANONICAL` in `tests/test_recipes.py`.
 
 ## Execution model

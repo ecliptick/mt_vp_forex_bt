@@ -686,7 +686,7 @@ def compute_structural_tp(*, entry_price: float, direction: int, zone_low: float
         return (hvn_tp, hvn_ref_str, fvg_tp, tp2_ref, partial_close_pct)
     raise ValueError(f'Unknown tp_mode={tp_mode!r}. Valid modes: {TP_MODE_FVG_MULT!r}, {TP_MODE_MULTI_TARGET!r}, {TP_MODE_HVN_SINGLE!r}.')
 
-def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: VolumeProfileSet, *, qty_oz: float, sl_mode: str, tp_mode: str, lvn_mode: str, hvn_buffer_usd: float, tp_zone_mult_fallback: float, tp_max_distance_usd: float, lvn_skip_usd: float, entry_mode: str, nth_hvn_n: int=1, partial_close_pct: float=0.5, swing_cap: Optional['DailySwingCap']=None, p95_cap: Optional[RollingP95Cap]=None, structure: Optional['StructureState']=None, structure_gate: bool=False, structure_max_age_bars: int=300, trade_sides: str='both', structure_score_lookback: int=5, structure_score_half_life: float=1800.0, structure_score_min_abs: float=0.1, tp2_mode: str='zone_mult', tp2_nth_hvn_n: int=0, tp2_swing_cap: bool=True, structure_seq_flip_map: Optional[Dict[str, int]]=None, structure_seq_len: int=0, sl_zone_mult: float=0.0, sl_atr_mult: float=0.0, atr: Optional[np.ndarray]=None, atr_1m: Optional[np.ndarray]=None, trail_mode: str='off', trail_atr_mult: float=0.0, trail_activation_mult: float=0.0, trail_giveback_frac: float=0.0, trail_sides: str='both', trail_long_mode: str='', trail_long_activation_usd: float=0.0, trail_long_giveback_frac: float=0.0, max_hold_secs: float=0.0, sl_nth_hvn_n: int=1, sl_min_usd: float=0.0, sl_max_usd: float=0.0, sl_hvn_max_distance_usd: float=0.0, vol_state: Optional[Dict[str, np.ndarray]]=None, vol_state_min_rv_ratio_30s: float=0.0, vol_state_min_range_norm: float=0.0, vol_state_min_vel_5m: float=0.0, vol_state_min_vel_15m: float=0.0, vol_state_min_expand_prev_day: float=0.0, vol_state_max_expand_prev_day: float=0.0, vol_state_max_rv_ratio_30s: float=0.0, vol_state_max_wick_ratio: float=0.0, vol_alt_measure: str='', vol_alt_min: float=0.0, conflict_policy: str='drop', max_same_dir_open: int=0, entry_fill_model: str=ENTRY_FILL_TOUCH, fill_model: str=FILL_MODEL_PESSIMISTIC, conviction_alpha: float=0.0, conviction_hysteresis_usd: float=0.0, conviction_model_path: str='', on_bar_callback: Optional[Any]=None, on_bar_every_k: int=1, record_equity_curve: bool=True, contra_close: bool=False, contra_close_distance_usd: float=0.0, contra_hedge_stats: bool=False, spread_usd: float=0.0, sl_min_atr_mult: float=0.0, sl_max_atr_mult: float=0.0, structure_seq_whitelist_schedule: Optional[Tuple[Any, Any]]=None, trail_atr_src: str='1m', atr_1s_len: int=1200, skip_ahead: bool=True, orb_minutes: int=0, trail_long_activation_mult: float=0.0) -> Tuple[BacktestResult, Dict[str, Any]]:
+def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: VolumeProfileSet, *, qty_oz: float, sl_mode: str, tp_mode: str, lvn_mode: str, hvn_buffer_usd: float, tp_zone_mult_fallback: float, tp_max_distance_usd: float, lvn_skip_usd: float, entry_mode: str, nth_hvn_n: int=1, partial_close_pct: float=0.5, swing_cap: Optional['DailySwingCap']=None, p95_cap: Optional[RollingP95Cap]=None, structure: Optional['StructureState']=None, structure_gate: bool=False, structure_max_age_bars: int=300, trade_sides: str='both', structure_score_lookback: int=5, structure_score_half_life: float=1800.0, structure_score_min_abs: float=0.1, tp2_mode: str='zone_mult', tp2_nth_hvn_n: int=0, tp2_swing_cap: bool=True, structure_seq_flip_map: Optional[Dict[str, int]]=None, structure_seq_len: int=0, sl_zone_mult: float=0.0, sl_atr_mult: float=0.0, atr: Optional[np.ndarray]=None, atr_1m: Optional[np.ndarray]=None, trail_mode: str='off', trail_atr_mult: float=0.0, trail_activation_mult: float=0.0, trail_giveback_frac: float=0.0, trail_sides: str='both', trail_long_mode: str='', trail_long_activation_usd: float=0.0, trail_long_giveback_frac: float=0.0, max_hold_secs: float=0.0, sl_nth_hvn_n: int=1, sl_min_usd: float=0.0, sl_max_usd: float=0.0, sl_hvn_max_distance_usd: float=0.0, vol_state: Optional[Dict[str, np.ndarray]]=None, vol_state_min_rv_ratio_30s: float=0.0, vol_state_min_range_norm: float=0.0, vol_state_min_vel_5m: float=0.0, vol_state_min_vel_15m: float=0.0, vol_state_min_expand_prev_day: float=0.0, vol_state_max_expand_prev_day: float=0.0, vol_state_max_rv_ratio_30s: float=0.0, vol_state_max_wick_ratio: float=0.0, vol_alt_measure: str='', vol_alt_min: float=0.0, conflict_policy: str='drop', max_same_dir_open: int=0, entry_fill_model: str=ENTRY_FILL_TOUCH, fill_model: str=FILL_MODEL_PESSIMISTIC, conviction_alpha: float=0.0, conviction_hysteresis_usd: float=0.0, conviction_model_path: str='', on_bar_callback: Optional[Any]=None, on_bar_every_k: int=1, record_equity_curve: bool=True, contra_close: bool=False, contra_close_distance_usd: float=0.0, contra_hedge_stats: bool=False, spread_usd: float=0.0, sl_min_atr_mult: float=0.0, sl_max_atr_mult: float=0.0, structure_seq_whitelist_schedule: Optional[Tuple[Any, Any]]=None, trail_atr_src: str='1m', atr_1s_len: int=1200, skip_ahead: bool=True, orb_minutes: int=0, trail_long_activation_mult: float=0.0, vol_regime: str='', regime_close: bool = False, size_stop_risk_usd: float=0.0) -> Tuple[BacktestResult, Dict[str, Any]]:
     times = to_ns_arr(bars, 'time')
     assert_ns(times, 'vp_multi_target_engine times')
     open_ = bars['open'].to_numpy(dtype=np.float64)
@@ -757,6 +757,11 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
     if orb_minutes > 0:  # NY opening-range side per bar: +1 long only, -1 short only, 0 none (bt/_engine/orb.py, causal)
         from bt._engine.orb import ny_orb_side
         _orb = ny_orb_side(times, high, low, close, or_minutes=int(orb_minutes))
+    if regime_close and not vol_regime:
+        raise ValueError('regime_close needs vol_regime')
+    if vol_regime:
+        from bt._engine.vol_regime import gate
+        _regime_ok = gate(times, high, low, close, vol_regime)
     if structure_seq_whitelist_schedule is not None:
         _wl_starts = np.asarray(structure_seq_whitelist_schedule[0], dtype=np.int64)
         _wl_sets = [frozenset(k) for k in structure_seq_whitelist_schedule[1]] + [frozenset()]  # [-1] = before the first week: trade nothing
@@ -791,6 +796,8 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
     if _skip:
         from bt._engine.skip_kernel import MODE_CODE, next_event_bar
         _sig_bars = np.array(sorted(set(zones_inverted_at_bar) | (set(zones_at_bar) if entry_mode in ('dual', 'immediate') else set())), dtype=np.int64)
+        if regime_close:
+            _sig_bars = np.union1d(_sig_bars, np.searchsorted(times, _regime_ok.edge))
         _contra_on = bool(contra_close and contra_close_distance_usd > 0.0)
         _mh_ns = float(max_hold_secs) * 1000000000.0 if max_hold_secs > 0.0 else 0.0
         _code_s = MODE_CODE.get(str(trail_mode), 0)
@@ -975,6 +982,12 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                 if not _fill:
                     _still_pending.append(po)
                     continue
+                if vol_regime and not _regime_ok(b_time):  # the touch is spent: wrong volatility state
+                    po.cancelled = True
+                    po.cancel_reason = 'vol_regime'
+                    res.n_orders_cancelled += 1
+                    _c_aggr_dirty = True
+                    continue
                 # next_open is a market fill: book the bar's open, not the zone-edge limit price.
                 _e = float(b_open) if entry_fill_model == ENTRY_FILL_NEXT_OPEN else po.entry_price
                 _d = po.direction
@@ -1008,7 +1021,7 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
                     if _has_opp:
                         res.n_fills_opposite_open += 1
                 next_trade_id += 1
-                open_trades.append(OpenTrade(trade_id=next_trade_id, parent_zone_id=id(po.zone), entry_bar=i, entry_time_ns=b_time, entry_price=_e, direction=_d, stop_price=float(sl_price), target_price=float(tp_price), fvg_direction=po.fvg_direction, source=po.source, sl_mode=sl_mode, tp_mode=tp_mode, sl_struct_ref=sl_ref, tp_struct_ref=tp_ref, zone_width=_zw, zone_low=float(po.zone.zone_low), zone_high=float(po.zone.zone_high), target_price_2=float(tp_price_2) if tp_price_2 > 0 else 0.0, tp_struct_ref_2=tp_ref_2, partial_close_pct=partial_pct, initial_sl_distance_usd=abs(_e - float(sl_price)), initial_tp_distance_usd=abs(float(tp_price) - _e), peak_price=float(_e), trail_stop_price=0.0, trail_active=False, trail_atr_value=float(_trail_a), struct_verdict=po.struct_verdict, signal_bar=int(po.placed_bar)))
+                open_trades.append(OpenTrade(trade_id=next_trade_id, parent_zone_id=id(po.zone), entry_bar=i, entry_time_ns=b_time, entry_price=_e, direction=_d, stop_price=float(sl_price), target_price=float(tp_price), fvg_direction=po.fvg_direction, source=po.source, sl_mode=sl_mode, tp_mode=tp_mode, sl_struct_ref=sl_ref, tp_struct_ref=tp_ref, zone_width=_zw, zone_low=float(po.zone.zone_low), zone_high=float(po.zone.zone_high), target_price_2=float(tp_price_2) if tp_price_2 > 0 else 0.0, tp_struct_ref_2=tp_ref_2, partial_close_pct=partial_pct, initial_sl_distance_usd=abs(_e - float(sl_price)), initial_tp_distance_usd=abs(float(tp_price) - _e), peak_price=float(_e), trail_stop_price=0.0, trail_active=False, trail_atr_value=float(_trail_a), struct_verdict=po.struct_verdict, signal_bar=int(po.placed_bar), qty=size_stop_risk_usd / max(abs(_e - float(sl_price)), 2.0) if size_stop_risk_usd > 0.0 else 0.0))  # 2.0 = the map's SIZE_STOP_MIN
                 po.filled = True
                 res.n_orders_filled += 1
                 _c_aggr_dirty = True
@@ -1234,6 +1247,9 @@ def run_vp_sniper_backtest(bars: pd.DataFrame, zones: List[FvgZone], vp_set: Vol
             elif trail_hit:
                 exit_reason = 'trail_stop'
                 exit_price = _resolve_exit_price(level=ot.trail_stop_price, b_open=b_open, b_low=b_low, b_high=b_high, direction=ot.direction, is_stop=True, fill_model=fill_model)
+            elif regime_close and not _regime_ok(b_time):  # the state this strategy trades in is over
+                exit_reason = 'regime_end'
+                exit_price = b_close
             elif max_hold_secs > 0.0 and b_time - ot.entry_time_ns >= max_hold_secs * 1000000000.0:
                 exit_reason = 'max_hold'
                 exit_price = b_close

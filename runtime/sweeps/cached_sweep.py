@@ -298,7 +298,7 @@ def run_cell(*, knob: str, value: Any, idx: int, bars, artifacts: dict, notebook
     wall = time.perf_counter() - t0
     metrics = compute_metrics(result, bars)
     record = {'ts_utc': datetime.now(timezone.utc).strftime(_TS_FMT), 'notebook': notebook, 'knob': knob, 'value': _clean(value), 'recipe': RECIPE, 'cell_idx': idx, 'scope': [scope], 'engine': 'vp_multi_target', 'wall_secs': wall, 'cache_hit': cache_hit, 'n_bars': int(len(bars)), 'metrics': _clean(metrics), 'engine_diag': _clean({'signals_emitted': diag.get('signals_emitted'), 'signals_accounted': diag.get('signals_accounted'), 'signals_unaccounted': diag.get('signals_unaccounted'), 'gate_breakdown': diag.get('gate_breakdown'), 'order_lifecycle': diag.get('order_lifecycle'), 'entry_fill_model': diag.get('entry_fill_model'), 'fill_model': diag.get('fill_model'), 'structure_gate': diag.get('structure_gate')}), 'overrides_vs_canonical': _clean({**engine_over, **vp_over, **det_over, **st_over})}
-    out_dir = RESULTS_ROOT / knob / RECIPE
+    out_dir = RESULTS_ROOT / knob / RECIPE.replace(':', '_')  # <swap>:<slot>
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f'{scope}__cell_{idx}.json'
     with open(out_path, 'w', encoding='utf-8') as fh:

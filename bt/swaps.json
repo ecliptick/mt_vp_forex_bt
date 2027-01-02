@@ -1,0 +1,8 @@
+{
+"example_best_per_regime": {
+"Longs when calm": {"Side": "Longs only", "Gap": "$0.60", "ORB": "15 min", "Stop": "HVN (max $5)", "Target": "None", "Trail": "Gives back 50%", "Arming": "16 ATR", "Whitelist": "Weekly", "Cap": "5", "Contra-close": "Off", "Volatility gate": "Off", "Volatility state": "Calm (rolling)"},
+"Longs when volatile": {"Side": "Longs only", "Gap": "$0.60", "ORB": "15 min", "Stop": "HVN (max $10)", "Target": "None", "Trail": "16 ATR", "Arming": "32 ATR", "Whitelist": "Weekly", "Cap": "5", "Contra-close": "Off", "Volatility gate": "Off", "Volatility state": "Volatile (rolling)"},
+"Shorts when calm": {"Side": "Shorts only", "Gap": "$0.60", "ORB": "15 min", "Stop": "HVN (max $5)", "Target": "3rd HVN", "Trail": "Off", "Whitelist": "Weekly", "Cap": "5", "Contra-close": "Off", "Volatility gate": "Off", "Volatility state": "Calm (rolling)"},
+"Shorts when volatile": {"Side": "Shorts only", "Gap": "$1.20", "Stop": "HVN (max $30)", "Target": "1st HVN", "Trail": "4 ATR", "Arming": "48 ATR", "Whitelist": "Weekly", "Cap": "5", "Contra-close": "Off", "Volatility gate": "Off", "Volatility state": "Volatile (rolling)"}
+}
+}
