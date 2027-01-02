@@ -20,7 +20,7 @@ Backtest engine for the SNIPER FVG strategy on XAUUSD (MT4/MT5), 0.01 lots × 10
 | `bt/optimal_config.py` | **the canonical recipe** — the only place a parameter value lives |
 | `bt/recipes.py`, `bt/recipes.json` | strategy names -> settings; every named strategy of this repo |
 | `runtime/sweeps/cached_sweep.py` | the sweep driver |
-| `runtime/sweeps/strategy_map.py` | 167k-run replay grid (entries, stops, targets, trails, whitelist, cap, contra-close) and `_results/strategy_map.html` (`strategy-map` skill). `--rebuild` after an engine change (~35 min), `--check N` compares N runs with the engine. Gate and trail settings are read from `bt/optimal_config.py`, but `CANON` is written by hand: update it after a promote |
+| `runtime/sweeps/strategy_map.py` | 334k-run replay grid (entries, stops, targets, trails, whitelist, cap, contra-close, size by stop) and `_results/strategy_map.html` (`strategy-map` skill). `--rebuild` after an engine change (~35 min), `--sizes` replays all cells from the saved trades, `--check N` compares N runs with the engine. Gate and trail settings are read from `bt/optimal_config.py`, but `CANON` is written by hand: update it after a promote |
 | `runtime/results/` | results registry (`results/index.json`, `results/runs/`) |
 
 Data: `C:\data\forex\xauusd\XAUUSD_S1_1y.parquet` (Dukascopy 1s bars, 2024-01-01 → 2026-11-16).

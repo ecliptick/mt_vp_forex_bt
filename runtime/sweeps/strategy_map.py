@@ -1,19 +1,21 @@
 """Draw a full grid of entries, exits, whitelists, caps and contra-close in grey and the canonical recipe in colour (strategy-map skill).
 
-    python -m runtime.sweeps.strategy_map [--rebuild] [--check N]
+    python -m runtime.sweeps.strategy_map [--rebuild] [--sizes] [--vol] [--check N]
 
 Entries come from the engine itself (whitelist, cap and contra-close off), one run per gap size and volatility gate; ORB only removes orders. Which
 orders fill does not depend on the exits, so every stop, target and trail is walked once per trade on the 1 s bars and then combined, in
 the engine's order: stop, trail, target, each filled at its level. Each cell picks its weekly whitelist from its own uncapped trades, contra-close included,
 as cached_sweep does, and then goes through placement, cap and contra-close bar by bar (the rules of runtime.whitelist.replay).
 The dates are those of the FVG book map. The grid is cached in _results/strategy_map/; --rebuild recomputes it after an engine change
-or new data. --check N runs the canonical and N random cells in the engine and compares every trade count and net.
+or new data; --sizes only replays the saved trades again, at fixed size and with each trade sized to its stop, --vol only those per volatility state. --check N runs the canonical and N random cells in the engine and compares every trade count and net.
 """
 import argparse
 import itertools
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 import pandas as pd
@@ -32,17 +34,28 @@ SETS = list(itertools.product(GAPS, VOLS, ORBS))
 EXITS = [(s, g, *t) for s in STOPS for g in TARGETS for t in TRAILS if (g, t[0]) != ('None', 'Off')]
 CAPS = (3, 5, 10, 20)
 CELLS = list(itertools.product(range(len(EXITS)), CONTRA, LISTS, CAPS))  # the row order inside one entry set
-PARAMS = ('Side', 'Gap', 'Volatility gate', 'ORB', 'Stop', 'Target', 'Trail', 'Arming', 'Whitelist', 'Cap', 'Contra-close')
+VOL = 'Volatility state'  # made and explained by runtime/sweeps/vol_gate.py of the OB repo; read at the fill. 'Volatility gate' is the engine's old one
+VOL_ORDER = ('–', 'Volatile (rolling)', 'Calm (rolling)')  # labels are part of strategy names, never reword
+VOL_FILE = ROOT.parent / 'sniper_ob_engulf_engine_forex' / 'runtime' / 'sweeps' / '_results' / 'lab' / 'gates' / 'vol_state.npz'
+VOL_CAPS = (5, 20)
+VOL_SETS = [(g, 'Off', o, v) for g, o, v in itertools.product(GAPS, ORBS, VOL_ORDER[1:])]  # the states replace the old gate
+PARAMS = ('Side', 'Gap', 'Volatility gate', 'ORB', 'Stop', 'Target', 'Trail', 'Arming', 'Whitelist', 'Cap', 'Contra-close', 'Size by stop', VOL)
 ORDER = {'Side': SIDES, 'Gap': tuple(f'${g:.2f}' for g in GAPS), 'Volatility gate': tuple(VOLS), 'ORB': tuple(ORBS), 'Stop': tuple(STOPS), 'Target': tuple(TARGETS),
-         'Trail': tuple(dict.fromkeys(t for t, _ in TRAILS)), 'Arming': tuple(dict.fromkeys(a for _, a in TRAILS)), 'Whitelist': LISTS, 'Cap': tuple(map(str, CAPS)), 'Contra-close': tuple(CONTRA)}
-CANON = {'Side': SIDES[0], 'Gap': '$0.30', 'Volatility gate': 'On', 'ORB': '–', 'Stop': 'HVN (max $15)', 'Target': '3rd HVN', 'Trail': 'Canonical', 'Arming': '–', 'Whitelist': 'Weekly', 'Cap': '20', 'Contra-close': '$5'}
+         'Trail': tuple(dict.fromkeys(t for t, _ in TRAILS)), 'Arming': tuple(dict.fromkeys(a for _, a in TRAILS)), 'Whitelist': LISTS, 'Cap': tuple(map(str, CAPS)), 'Contra-close': tuple(CONTRA), 'Size by stop': ('–', 'Equal risk'), VOL: VOL_ORDER}
+CANON = {'Side': SIDES[0], 'Gap': '$0.30', 'Volatility gate': 'On', 'ORB': '–', 'Stop': 'HVN (max $15)', 'Target': '3rd HVN', 'Trail': 'Canonical', 'Arming': '–', 'Whitelist': 'Weekly', 'Cap': '20', 'Contra-close': '$5', 'Size by stop': '–', VOL: '–'}
+SIZES = ('', False), ('_scaled', True)  # file ending, is each trade sized to its stop
+SIZE_STOP_MIN = 2.0  # USD: a tighter stop is sized as if it were this wide, or a few trades with a tiny stop would rule the result
 WHY = ('Stop', 'Trail', 'Target', 'Still open', 'Contra-close')
 
 
 @njit(parallel=True)
 def legs(H, L, i0, e, d, sl, tp, atr, act, gb, mode, k, sb, gb_, tb, px):
-    """First bar at which each stop, target and trail of every trade is hit; len(H) = never. px = the trail's level on that bar."""
-    N = len(H)
+    """First bar at which each stop, target and trail of every trade is hit; len(H) = never. px = the trail's level on that bar.
+    Blocks of bars whose range reaches no level that is still open are skipped whole."""
+    N, B = len(H), 512
+    top, low = np.empty(N // B), np.empty(N // B)
+    for x in prange(N // B):
+        top[x], low[x] = H[x * B:x * B + B].max(), L[x * B:x * B + B].min()
     for i in prange(len(i0)):
         S, G, R = sl.shape[1], tp.shape[1], act.shape[1]
         sb[i], gb_[i], tb[i] = N, N, N
@@ -55,8 +68,27 @@ def legs(H, L, i0, e, d, sl, tp, atr, act, gb, mode, k, sb, gb_, tb, px):
             t_left += mode[z, r] > 0
         if atr[i] <= 0:
             t_left = R + 1  # the trail never starts: only the stop can end the walk
-        for j in range(i0[i], N):
-            up = d[i] > 0
+        j, up = i0[i] - 1, d[i] > 0
+        while j + 1 < N:
+            j += 1
+            while j % B == 0 and j // B < len(top):
+                x = j // B
+                bad, good = (low[x], top[x]) if up else (top[x], low[x])
+                p2 = max(pk, good) if up else min(pk, good)
+                hit = (bad - (e[i] - d[i] * far)) * d[i] <= 0
+                for s in range(S):
+                    hit |= sb[i, s] == N and (bad - (e[i] - d[i] * sl[i, s])) * d[i] <= 0
+                for g in range(G):
+                    hit |= gb_[i, g] == N and tp[i, g] < 1e8 and (good - (e[i] + d[i] * tp[i, g])) * d[i] >= 0
+                if atr[i] > 0:
+                    for r in range(R):
+                        hit |= tb[i, r] == N and mode[z, r] > 0 and (p2 - e[i]) * d[i] >= act[i, r] and (bad - _trail_level(e[i], p2, d[i], atr[i], k[r], gb[z, r], mode[z, r])) * d[i] <= 0
+                if hit:
+                    break
+                pk = p2
+                j += B
+            if j >= N:
+                break
             pk = max(pk, H[j]) if up else min(pk, L[j])
             bad, good = (L[j], H[j]) if up else (H[j], L[j])
             for s in range(S):
@@ -78,7 +110,7 @@ def legs(H, L, i0, e, d, sl, tp, atr, act, gb, mode, k, sb, gb_, tb, px):
                 break
 
 
-@njit
+@njit(nogil=True)
 def exits(sb, gb, tb, px, sl, tp, e, d, s, g, r, last_px, N):
     n = len(e)
     b, out, why = np.empty(n, np.int64), np.empty(n), np.empty(n, np.int64)
@@ -96,9 +128,9 @@ def exits(sb, gb, tb, px, sl, tp, e, d, s, g, r, last_px, N):
     return b, out, why
 
 
-@njit
-def sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, cost, P, net, end, why):
-    """One book: placement, cap, fills, contra-close, exits, in the engine's bar order. Fills net, last exit bar and reason per trade (end -1 = not taken); adds daily marked-to-market P&L to P (side x day) if it has any days."""
+@njit(nogil=True)
+def sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, cost, size, P, H, net, end, why):
+    """One book with size[i] ounces per trade: placement, cap, fills, contra-close, exits, in the engine's bar order. Fills net, last exit bar and reason per trade (end -1 = not taken); adds daily marked-to-market P&L to P (side x day) if it has any days, and to H (side x 2 x day) the ounces held at the start of each day and on average during it, as net_position() of the skill."""
     n, N = len(e), len(C)
     qty, placed, at = np.zeros(n), np.zeros(n, np.bool_), np.empty(n, np.int64)
     book, m = np.empty(n, np.int64), 0  # open trades
@@ -117,6 +149,11 @@ def sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, 
                 P[z, h] += v - prev
                 prev = v
             P[z, x] += pnl - prev
+        if H.shape[2]:
+            for h in range((t[eb[i]] - w0) // DAY, (t[b] - w0) // DAY + 1):
+                lo = w0 + h * DAY
+                H[z, 0, h] += d[i] * q * (t[eb[i]] < lo)
+                H[z, 1, h] += d[i] * q * (min(t[b], lo + DAY) - max(t[eb[i]], lo)) / DAY
 
     while ip < n or ie < n or ix < n:
         b = again
@@ -133,7 +170,7 @@ def sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, 
             i, z = ie, 0 if d[ie] > 0 else 1
             ie += 1
             if placed[i] and (cap == 0 or side[z] < cap):
-                qty[i], at[i], book[m] = 1.0, m, i
+                qty[i], at[i], book[m] = size[i], m, i
                 m += 1
                 side[z] += 1
                 look = True
@@ -180,7 +217,7 @@ def sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, 
     return peak
 
 
-@njit
+@njit(nogil=True)
 def weekly(t, w0, pb, po, end, net, sig, nsig):
     """Trades placed in a week whose signature had EV > 0 over 20+ uncapped trades closed before that week."""
     n = len(net)
@@ -201,40 +238,50 @@ def weekly(t, w0, pb, po, end, net, sig, nsig):
     return ok
 
 
-@njit
-def book_of(t, C, w0, dclose, a, xb, xpx, xwhy, contra, lst, cap, cost, P, memo, fresh):
-    """The whole chain for one cell; memo keeps the whitelist of an exit and contra pair between caps."""
+@njit(nogil=True)
+def book_of(t, C, w0, dclose, a, xb, xpx, xwhy, contra, lst, cap, cost, size, P, H, memo, fresh):
+    """The whole chain for one cell. The whitelist is judged at 1 oz per trade whatever the size. Each side is rescaled so that its trades average 1 oz, by the factor given last; memo keeps the whitelist of an exit and contra pair between caps."""
     pb, po, eb, e, d, sig, nsig = a
     n = len(e)
     xo, net, end, why = np.argsort(xb), np.empty(n), np.empty(n, np.int64), np.empty(n, np.int64)
     if lst == 0:
         if fresh:
-            sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, np.ones(n, np.bool_), 0, contra, cost, np.zeros((2, 0)), net, end, why)
+            sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, np.ones(n, np.bool_), 0, contra, cost, np.ones(n), np.zeros((2, 0)), np.zeros((2, 2, 0)), net, end, why)
             memo[:] = weekly(t, w0, pb, po, end, net, sig, nsig)
         ok = memo
     else:
         ok = t[pb] >= w0
-    peak = sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, cost, P, net, end, why)
-    return net, end, why, peak
+    peak = sim(t, C, w0, dclose, pb, po, eb, e, d, xb, xo, xpx, xwhy, ok, cap, contra, cost, size, P, H, net, end, why)
+    count, total, unit = np.zeros(2), np.zeros(2), np.ones(2)
+    for i in range(n):
+        if end[i] >= 0:
+            count[0 if d[i] > 0 else 1] += 1
+            total[0 if d[i] > 0 else 1] += size[i]
+    for z in range(2):
+        if count[z]:
+            unit[z] = count[z] / total[z]
+        P[z] *= unit[z]
+    both = count.sum() / total.sum() if count.any() else 1.0
+    return net, end, why, peak * np.array([unit[0], unit[1], both]), unit, both
 
 
 @njit(parallel=True)
-def grid(t, C, w0, dclose, a, sb, gb, tb, px, sl, tp, ex, contras, caps, cost, P, M):
+def grid(t, C, w0, dclose, a, sb, gb, tb, px, sl, tp, ex, contras, caps, cost, scaled, P, M):
     n, N, per = len(a[3]), len(C), len(contras) * 2 * len(caps)
     for c in prange(len(ex)):
         b, out, why = exits(sb, gb, tb, px, sl, tp, a[3], a[4], ex[c, 0], ex[c, 1], ex[c, 2], C[-1], N)
-        memo = np.empty(n, np.bool_)
+        memo, size = np.empty(n, np.bool_), 1 / np.maximum(sl[:, ex[c, 0]], SIZE_STOP_MIN) if scaled else np.ones(n)
         for x in range(len(contras)):
             for l in range(2):
                 for k in range(len(caps)):
                     r = c * per + (x * 2 + l) * len(caps) + k
-                    net, end, _, peak = book_of(t, C, w0, dclose, a, b, out, why, contras[x], l, caps[k], cost, P[r], memo, k == 0)
+                    net, end, _, peak, unit, _ = book_of(t, C, w0, dclose, a, b, out, why, contras[x], l, caps[k], cost, size, P[r], np.zeros((2, 2, 0)), memo, k == 0)
                     for i in range(n):
                         if end[i] >= 0:
                             z = 0 if a[4][i] > 0 else 1
                             M[r, z] += 1
                             M[r, 2 + z] += net[i] > 0
-                    M[r, 4:] = np.ceil(peak - 1e-9)
+                    M[r, 4:7], M[r, 7:] = peak if scaled else np.ceil(peak - 1e-9), unit
 
 
 def overrides(r):
@@ -313,8 +360,23 @@ def exit_codes():
     return np.array([(s.index(a) + len(s) * (b == 'None'), g.index(b), t.index((c, x))) for a, b, c, x in EXITS])
 
 
-def set_id(gap, vol, orb):
-    return f"{gap:.2f}_{vol}_{ORBS[orb]}"
+def set_id(gap, vol, orb, state='–'):
+    return f"{gap:.2f}_{vol}_{ORBS[orb]}" + (f'_state{VOL_ORDER.index(state)}' if state != '–' else '')
+
+
+def vol_at(ns):
+    """times x the states of VOL_ORDER[1:], all False before April 2024."""
+    f = np.load(VOL_FILE)
+    i = np.searchsorted(f['t'], ns, 'right') - 1
+    assert ns.max() < f['t'][-1] + 3 * DAY
+    return f['on'][np.maximum(i, 0)] & (i >= 0)[:, None]
+
+
+def in_state(g, V, state):
+    """The trades of one entry set that filled in one volatility state. V = the saved <set>_vol.npy."""
+    m = V[:, VOL_ORDER.index(state) - 1]
+    g = {k: v[m] if k not in ('po', 'nsig') else v for k, v in g.items()}
+    return g | dict(po=np.argsort(g['pb'], kind='stable'))
 
 
 def compute():
@@ -348,83 +410,186 @@ def compute():
             pb = T.pb.to_numpy(np.int64)[m]
             g = dict(pb=pb, po=np.argsort(pb, kind='stable'), eb=eb[m], e=e[m], d=d[m], sig=sig.astype(np.int64), nsig=len(names), sb=sb[m], gb=xg[m], tb=tb[m], px=px[m], sl=sl[m], tp=tp[m])
             np.savez(STORE / f'{set_id(gap, vol, o)}_trades.npz', **g)
-            P, M = np.zeros((len(CELLS), 2, nd)), np.zeros((len(CELLS), 7), np.int64)
-            grid(t, C, w0, dclose, entry_part(g), *(g[x] for x in ('sb', 'gb', 'tb', 'px', 'sl', 'tp')), exit_codes(), np.array(list(CONTRA.values())), np.array(CAPS), oc.SPREAD_USD, P, M)
-            assert np.abs(P[:, :, ~traded]).max(initial=0) < 1e-6
-            np.save(STORE / f'{set_id(gap, vol, o)}.npy', P[:, :, traded].astype(np.float32)); np.save(STORE / f'{set_id(gap, vol, o)}_m.npy', M)
-            print(set_id(gap, vol, o), int(m.sum()), 'trades,', len(P), 'cells', flush=True)
+            print(set_id(gap, vol, o), int(m.sum()), 'trades', flush=True)
     return E
+
+
+def replay(states_only=False):
+    """Every cell of the map from the saved trades, at fixed size and with each trade sized to its stop: daily P&L per side, and trades, wins (longs, shorts), peak (longs, shorts, all) and unit (side_units() of the skill)."""
+    t, C, z = np.load(STORE / 't.npy'), np.load(STORE / 'close.npy'), np.load(STORE / 'days.npz')
+    w0, dclose = int(z['w0']), z['dclose']
+    traded = np.isin(w0 // DAY + np.arange(len(dclose)), z['days'])
+    for s in SETS * (not states_only) + VOL_SETS:
+        g, caps = dict(np.load(STORE / f'{set_id(*s[:3])}_trades.npz')), CAPS
+        if s in VOL_SETS:
+            V, caps = vol_at(t[g['eb']]), VOL_CAPS
+            np.save(STORE / f'{set_id(*s[:3])}_vol.npy', V)
+            g = in_state(g, V, s[3])
+        for end, scaled in SIZES:
+            k = len(CELLS) // len(CAPS) * len(caps)
+            P, M = np.zeros((k, 2, len(dclose))), np.zeros((k, 9))
+            grid(t, C, w0, dclose, entry_part(g), *(g[x] for x in ('sb', 'gb', 'tb', 'px', 'sl', 'tp')), exit_codes(), np.array(list(CONTRA.values())), np.array(caps), float(z['cost']), scaled, P, M)
+            assert np.abs(P[:, :, ~traded]).max(initial=0) < 1e-6
+            np.save(STORE / f'{set_id(*s)}{end}.npy', P[:, :, traded].astype(np.float32)); np.save(STORE / f'{set_id(*s)}{end}_m.npy', M)
+        print(set_id(*s), len(P), 'cells at both sizes', flush=True)
 
 
 def entry_part(g):
     return tuple(g[x] for x in ('pb', 'po', 'eb', 'e', 'd', 'sig')) + (int(g['nsig']),)
 
 
-def trades(r, G={}):
-    """Entry bar, last exit bar, net, exit reason and side of every trade that one run takes."""
+def loaded(r, G={}):
+    """The saved trades of a run's entry set, and G with the prices; read from disk once."""
     name = set_id(float(r['Gap'][1:]), r['Volatility gate'], r['ORB'])
     if 't' not in G:
         G['t'], G['C'], G['z'] = np.load(STORE / 't.npy'), np.load(STORE / 'close.npy'), dict(np.load(STORE / 'days.npz'))
     if name not in G:
         G[name] = dict(np.load(STORE / f'{name}_trades.npz'))
-    g, t, C, z = G[name], G['t'], G['C'], G['z']
+    return name, G[name], G
+
+
+def trades(r):
+    """Entry and last exit time, net, exit reason and side of every trade that one run takes, and its result without contra-close in units of the risk at the stop; then the ounces held per day (net_position() of the skill)."""
+    name, g, G = loaded(r)
+    t, C, z = G['t'], G['C'], G['z']
+    if r.get(VOL, '–') != '–':
+        g = in_state(g, np.load(STORE / f'{name}_vol.npy'), r[VOL])
     c = exit_codes()[EXITS.index((r['Stop'], r['Target'], r['Trail'], r['Arming']))]
     b, out, why = exits(*(g[x] for x in ('sb', 'gb', 'tb', 'px', 'sl', 'tp', 'e', 'd')), *c, C[-1], len(C))
-    net, end, why, _ = book_of(t, C, int(z['w0']), z['dclose'], entry_part(g), b, out, why, CONTRA[r['Contra-close']], LISTS.index(r['Whitelist']), int(r['Cap']), float(z['cost']), np.zeros((2, 0)), np.empty(len(b), bool), True)
+    sl = np.maximum(g['sl'][:, c[0]], SIZE_STOP_MIN)
+    size = np.ones(len(b)) if r['Size by stop'] == '–' else 1 / sl
+    alone = ((out - g['e']) * g['d'] - float(z['cost'])) / sl
+    H = np.zeros((2, 2, len(z['dclose'])))
+    net, end, why, _, unit, both = book_of(t, C, int(z['w0']), z['dclose'], entry_part(g), b, out, why, CONTRA[r['Contra-close']], LISTS.index(r['Whitelist']), int(r['Cap']), float(z['cost']), size, np.zeros((2, 0)), H, np.empty(len(b), bool), True)
+    H = (H * both).sum(0) if r['Side'] == SIDES[0] else H[SIDES.index(r['Side']) - 1] * unit[SIDES.index(r['Side']) - 1]
+    day = z['w0'] // DAY + np.arange(H.shape[1])
+    net = net * (both if r['Side'] == SIDES[0] else np.where(g['d'] > 0, *unit))
     k = (end >= 0) & {SIDES[0]: np.ones(len(b), bool), SIDES[1]: g['d'] > 0, SIDES[2]: g['d'] < 0}[r['Side']]
-    return t[g['eb'][k]], t[end[k]], net[k], why[k], g['d'][k]
+    opened = np.bincount(t[g['eb'][k]] // DAY - z['w0'] // DAY, (size * (both if r['Side'] == SIDES[0] else np.where(g['d'] > 0, *unit)))[k], H.shape[1])
+    return t[g['eb'][k]], t[end[k]], net[k], why[k], g['d'][k], alone[k], np.vstack([H, opened])[:, np.isin(day, z['days'])]
 
 
-def load():
-    from strategy_map import side_betas  # the skill's, on the path since main()
+def load(trees=False):
+    """trees: also add the decision trees and return what they earned on later days."""
+    from strategy_map import side_betas, side_units  # the skill's, on the path since main()
     days, P, R = pd.to_datetime(np.load(STORE / 'days.npz')['days'] * DAY), [], []
     A = pd.DataFrame([(*EXITS[c], x, l, str(k)) for c, x, l, k in CELLS], columns=['Stop', 'Target', 'Trail', 'Arming', 'Contra-close', 'Whitelist', 'Cap'])
-    alone = (A['Contra-close'] == 'Off').to_numpy()  # without contra-close the two sides never touch each other
-    for gap, vol, orb in SETS:
-        f = set_id(gap, vol, orb)
+    grids = A, A[A.Cap.isin(map(str, VOL_CAPS))]
+    for (gap, vol, orb, state), (end, scaled) in itertools.product([(*s, '–') for s in SETS] + VOL_SETS, SIZES):
+        A = grids[state != '–']
+        alone = (A['Contra-close'] == 'Off').to_numpy()  # without contra-close the two sides never touch each other
+        f = set_id(gap, vol, orb, state) + end
         p, m = np.load(STORE / f'{f}.npy'), np.load(STORE / f'{f}_m.npy')
-        beta = side_betas(p[:, 0], p[:, 1], days)
+        u = side_units(m[:, :2], m[:, 7:])
+        two = p * u.astype(np.float32)[:, :, None]  # both sides on one scale
+        beta = side_betas(two[:, 0], two[:, 1], days)
         for z, side in enumerate(SIDES):
-            q, n, w, peak = (p.sum(1), m[:, :2].sum(1), m[:, 2:4].sum(1), m[:, 6]) if z == 0 else (p[:, z - 1], m[:, z - 1], m[:, z + 1], m[:, z + 3])
-            B = A.assign(**{'Side': side, 'Gap': f'${gap:.2f}', 'Volatility gate': vol, 'ORB': orb}, n=n, wr=w / np.maximum(n, 1), peak=peak, long_net=p[:, 0].sum(1) if z == 0 else np.nan,
+            q, n, w, peak = (two.sum(1), m[:, :2].sum(1), m[:, 2:4].sum(1), m[:, 6]) if z == 0 else (p[:, z - 1], m[:, z - 1], m[:, z + 1], m[:, z + 3])
+            B = A.assign(**{'Side': side, 'Gap': f'${gap:.2f}', 'Volatility gate': vol, 'ORB': orb, 'Size by stop': ORDER['Size by stop'][scaled], VOL: state}, unit=1.0 if not scaled else m[:, 6 + z] if z else np.where(m[:, 0] > 0, m[:, 7] * u[:, 0], m[:, 8] * u[:, 1]), n=n.astype(int), wr=w / np.maximum(n, 1), peak=peak, long_net=two[:, 0].sum(1) if z == 0 else np.nan,
                          **{c: np.nan if z == (2 if c[0] == 'l' else 1) else v for c, v in beta.items()})
             keep = (n >= 150) & (alone | (z == 0))
             P.append(q[keep]); R.append(B[keep])
     R = pd.concat(R, ignore_index=True)
     R['name'] = [f"{r['Side']}: gap {r['Gap']}, volatility gate {r['Volatility gate'].lower()}{'' if r['ORB'] == '–' else ', ORB ' + r['ORB']}, stop {r['Stop']}, target {r['Target']}, trail {r['Trail']}{'' if r['Arming'] == '–' else ' from ' + r['Arming']}, "
-                 f"{'weekly' if r['Whitelist'] == 'Weekly' else 'no'} whitelist, cap {r['Cap']}{'' if r['Contra-close'] == 'Off' else ', contra-close ' + r['Contra-close']}" for r in R[list(PARAMS)].to_dict('records')]
-    return np.concatenate(P), R.assign(group=R.Side)
+                 f"{'weekly' if r['Whitelist'] == 'Weekly' else 'no'} whitelist, cap {r['Cap']}{'' if r['Contra-close'] == 'Off' else ', contra-close ' + r['Contra-close']}{'' if r['Size by stop'] == '–' else ', size by stop'}{'' if r[VOL] == '–' else ', ' + r[VOL].lower()}" for r in R[list(PARAMS)].to_dict('records')]
+    R = R.assign(group=R.Side)
+    if not trees:
+        return np.concatenate(P), R
+    from trees import grow, later
+    p, r = grow(P, R, PARAMS, VOL, SIDES, detail)
+    L = later(P, R, PARAMS, VOL, SIDES, days)
+    return np.concatenate(P + [p]), pd.concat([R, r], ignore_index=True), L
+
+
+def controls():
+    """A long and a short every 15 minutes with the exits of each run. Returns f(run) -> the last five arguments of regime_edge().
+    Stops and targets need a zone, so the nearest real trade of that gap size (no volatility gate or ORB) lends its distances."""
+    from bt._engine.timebase import to_ns_arr
+    from bt._engine.vp_multi_target_engine import _build_atr_1m_forward_filled
+    from runtime.sweeps.cached_sweep import DEFAULT_DATA, load_bars
+    bars, cost = load_bars(DEFAULT_DATA, START, END), float(np.load(STORE / 'days.npz')['cost'])
+    t = to_ns_arr(bars)
+    O, H, L, C = (bars[c].to_numpy(np.float64) for c in ('open', 'high', 'low', 'close'))
+    del bars
+    last, quarter = np.r_[np.flatnonzero(np.diff(t // DAY)), len(C) - 1], t // (900 * 10**9)
+    at = np.flatnonzero(np.r_[False, quarter[1:] != quarter[:-1]])
+    at = np.repeat(at[(t[at] >= pd.Timestamp(WF, tz='UTC').value) & (at < len(C) - 2)], 2)
+    e, d, atr = O[at], np.tile(np.array([1, -1]), len(at) // 2), _build_atr_1m_forward_filled(H, L, C, t)[at]
+    act, gb, mode, k = trail_table(atr, d)
+    walked, done, lock = {}, {}, Lock()
+
+    def f(r):
+        gap, code = float(r['Gap'][1:]), tuple(exit_codes()[EXITS.index((r['Stop'], r['Target'], r['Trail'], r['Arming']))])
+        with lock:  # slow and large: once per gap size
+            if gap not in walked:
+                g = np.load(STORE / f'{set_id(gap, "Off", "–")}_trades.npz')
+                eb, gd, gs, gt = (g[x] for x in ('eb', 'd', 'sl', 'tp'))
+                sl, tp = np.empty((len(at), gs.shape[1])), np.empty((len(at), gt.shape[1]))
+                for s in (1, -1):
+                    q, i = np.flatnonzero(gd == s), d == s
+                    n = np.clip(np.searchsorted(eb[q], at[i]), 1, len(q) - 1)
+                    n = q[n - (at[i] - eb[q][n - 1] < eb[q][n] - at[i])]
+                    sl[i], tp[i] = gs[n], gt[n]
+                sb, xg, tb = (np.empty(v.shape, np.int32) for v in (sl, tp, act))
+                px = np.zeros(act.shape)
+                legs(H, L, at, e, d, sl, tp, atr, act, gb, mode, k, sb, xg, tb, px)
+                walked[gap] = sb, xg, tb, px, sl, tp
+        if (gap, code) not in done:
+            _, out, _ = exits(*walked[gap], e, d, *code, C[-1], len(C))
+            done[gap, code] = ((out - e) * d - cost) / np.maximum(walked[gap][4][:, code[0]], SIZE_STOP_MIN)
+        return t[at], d, done[gap, code], t[last] // DAY, C[last]
+    f.states = vol_at(t[at])
+    return f
 
 
 def detail(rows):
-    from strategy_map import late_cut, late_trades
+    from strategy_map import Kept, late_cut, late_trades, regime_edge
+    keep = Kept(STORE / 'trade_detail.pkl', rows, [VOL_FILE, *STORE.glob('*.np[yz]')], [detail])
+    if not keep.todo:
+        return keep.result()
+    control = controls()
     cut = late_cut(pd.to_datetime(np.load(STORE / 'days.npz')['days'] * DAY))
-    out, usd = [], lambda v: f"{'−' if v < 0 else ''}${abs(v):,.2f}"
+    usd = lambda v: f"{'−' if v < 0 else ''}${abs(v):,.2f}"
     span = lambda h: f'{h * 60:.0f} minutes' if h < 1 else f'{h:.1f} hours' if h < 48 else f'{h / 24:.1f} days'
-    for r in rows:
-        en, xt, net, why, d = trades({p: str(r[p]) for p in PARAMS})
+    lock = Lock()
+
+    def one(r):
+        parts, fixed, hold = [], [], 0
+        for x, (b, lots) in enumerate(r.tree if isinstance(r.get('tree'), list) else [(r, 1.0)]):
+            s = {p: str(b[p]) for p in PARAMS}
+            with lock:
+                loaded(s)
+            en, xt, net, why, d, risked, held = trades(s)
+            parts.append((en, xt, net * lots, why, d, risked, np.full(len(net), x)))
+            hold = hold + held * lots
+            at, way, pay, days, close = control(s)
+            k = np.ones(len(at), bool) if s[VOL] == '–' else control.states[:, VOL_ORDER.index(s[VOL]) - 1]
+            fixed.append((at[k], way[k], pay[k], np.full(k.sum(), x)))
+        en, xt, net, why, d, risked, leg = map(np.concatenate, zip(*parts))
+        at, way, pay, cleg = map(np.concatenate, zip(*fixed))
         assert len(net) == r.n and abs(net.sum() - r.net) < 2, (r['name'], len(net), r.n, net.sum(), r.net)
-        run = worst = 0
-        for v in net[np.argsort(xt, kind='stable')]:
-            run = run + 1 if v <= 0 else 0
-            worst = max(worst, run)
-        hour, hold = en // (3600 * 10**9) % 24, (xt - en) / 3.6e12
+        edges = np.flatnonzero(np.diff(np.r_[False, net[np.argsort(xt, kind='stable')] <= 0, False]))
+        worst = (edges[1::2] - edges[::2]).max(initial=0)
+        hour, hours = en // (3600 * 10**9) % 24, (xt - en) / 3.6e12
         part = lambda names, masks: [[a, int(m.sum()), float((net[m] > 0).mean()), float(net[m].sum())] for a, m in zip(names, masks) if m.any()]
         top = np.sort(net)[::-1][:max(1, len(net) // 100)].sum()
         avg = lambda v: usd(v.mean()) if len(v) else '–'
-        out.append(dict(late=late_trades(en, net, d, cut), stats=[['Average win', avg(net[net > 0])], ['Average loss', avg(net[net <= 0])], ['Average per trade', avg(net)], ['Typical time in trade', span(float(np.median(hold)))],
+        return dict(hold=hold, edge=regime_edge(en, d, risked, at, way, pay, days, close, leg, cleg), late=late_trades(en, net, d, cut), stats=[['Average win', avg(net[net > 0])], ['Average loss', avg(net[net <= 0])], ['Average per trade', avg(net)], ['Typical time in trade', span(float(np.median(hours)))],
                                                                  ['Longest losing streak', f'{worst} trades'], ['Net without the best 1% of trades', usd(net.sum() - top)]],
                         exits=[[a, float((why == k).mean())] for k, a in enumerate(WHY) if (why == k).any()],
                         tables=[['By side', part(('Longs', 'Shorts'), (d > 0, d < 0))],
-                                ['By entry time (UTC)', part(('Asia, 22-07', 'London, 07-13', 'New York, 13-22'), ((hour >= 22) | (hour < 7), (hour >= 7) & (hour < 13), (hour >= 13) & (hour < 22)))]]))
-    return out
+                                ['By entry time (UTC)', part(('Asia, 22-07', 'London, 07-13', 'New York, 13-22'), ((hour >= 22) | (hour < 7), (hour >= 7) & (hour < 13), (hour >= 13) & (hour < 22)))]])
+
+    with ThreadPoolExecutor(6) as pool:  # threads share the price data; more would mostly wait for each other
+        keep.fill(pool.map(one, [r for _, r in keep.todo]))
+    return keep.result()
 
 
 def check(n, E=None):
     """The canonical and n random runs, traded by the engine with the weekly list from their own engine shadow."""
     from runtime.whitelist.refit import merge_legs, weekly_schedule
     E, rng, w0 = E or Engine(), np.random.default_rng(1), pd.Timestamp(WF, tz='UTC').value
-    pick = lambda: {p: str(rng.choice(ORDER[p])) for p in ('Gap', 'Volatility gate', 'ORB', 'Cap', 'Contra-close')} | dict(zip(('Stop', 'Target', 'Trail', 'Arming'), EXITS[rng.integers(len(EXITS))])) | {'Side': SIDES[0], 'Whitelist': 'Weekly'}
+    pick = lambda: {p: str(rng.choice(ORDER[p])) for p in ('Gap', 'Volatility gate', 'ORB', 'Cap', 'Contra-close')} | dict(zip(('Stop', 'Target', 'Trail', 'Arming'), EXITS[rng.integers(len(EXITS))])) | {'Side': SIDES[0], 'Whitelist': 'Weekly', 'Size by stop': '–', VOL: '–'}
     for r in [CANON] + [pick() for _ in range(n)]:
         o, gap = overrides(r)
         S = E.frame(E.run(gap, **o | dict(max_same_dir_open=0)))
@@ -437,12 +602,16 @@ def check(n, E=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('--rebuild', action='store_true'); ap.add_argument('--check', type=int, metavar='N')
+    ap = argparse.ArgumentParser(); ap.add_argument('--rebuild', action='store_true'); ap.add_argument('--sizes', action='store_true'); ap.add_argument('--vol', action='store_true'); ap.add_argument('--check', type=int, metavar='N')
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     assert not os.environ.get('RECIPE'), 'the map starts from the canonical recipe: unset RECIPE'
     sys.path.insert(0, str(Path.home() / '.claude' / 'skills' / 'strategy-map'))
-    E = compute() if a.rebuild or not (STORE / f'{set_id(*SETS[-1])}_m.npy').exists() else None
+    E = compute() if a.rebuild or not (STORE / f'{set_id(*SETS[-1])}_trades.npz').exists() else None
+    if E or a.sizes or not (STORE / f'{set_id(*SETS[-1])}_scaled_m.npy').exists():
+        replay()
+    elif a.vol or not (STORE / f'{set_id(*VOL_SETS[-1])}_scaled_m.npy').exists():
+        replay(states_only=True)
     if a.check is not None:
         return check(a.check, E)
     del E
@@ -450,14 +619,19 @@ def main():
     from strategy_map import build, ruin_columns
     z = np.load(STORE / 'days.npz')
     days = pd.to_datetime(z['days'] * DAY)
-    P, R = load()
+    P, R, later = load(trees=True)
     i = R.index[(R[list(PARAMS)] == pd.Series(CANON)).all(axis=1)]
     assert len(i) == 1
     for p in PARAMS:
         R[p] = pd.Categorical(R[p], ORDER[p], ordered=True)
-    T = build(P, days, R, fixed=[(i[0], 'Canonical', 'bt/optimal_config.py', 'The canonical recipe, refit every Monday')], out=RES / 'strategy_map.html', title='FVG sniper gold strategy map', auto=5, repo='sniper_engine',
-              params=PARAMS, split='Side', extra=ruin_columns(days, float(z['top'])), detail=detail, benchmark='gold',
-              note="Tested at 0.01 lots (1 oz) per trade, $0.40 spread, on 1-second bars; stops and trails fill at their level, without slippage. The whitelist is refit every week on earlier trades only, but the settings were chosen on this whole period. Same dates as the FVG book map. Canonical trail: shorts trail 2 ATR or half of the open profit, whichever is closer, from 1 ATR; longs give back 25% of the open profit from $10. HVN: a high-volume price area; targets sit at the 1st to 3rd one ahead, stops behind the nearest one behind the entry. Contra-close: once open shorts were entered on average this far above open longs, the matching sizes are closed against each other. Ruin is the chance within one year, counting losses on open trades.")
+    R['Risk per trade'] = np.where(R['Size by stop'] != '–', 'Equal risk per trade', 'Risk varies with the stop')
+    tree = R.tree.notna()
+    R.loc[tree, 'Risk per trade'] = None
+    R['Family'] = np.where(tree, 'Decision trees', R.Side.astype(str))
+    R['ready'] = ~tree & (R['Size by stop'] == '–') & (R[VOL] == '–')
+    T = build(P, days, R, trees=later, fixed=[(i[0], 'Canonical', 'bt/optimal_config.py', 'The canonical recipe, refit every Monday')], out=RES / 'strategy_map.html', title='FVG sniper gold strategy map', auto=5, repo='sniper_engine',
+              params=PARAMS, facets=('Risk per trade', 'Decision tree'), split='Family', extra=ruin_columns(days, float(z['top'])), detail=detail, benchmark='gold',
+              note="Tested at 0.01 lots (1 oz) per trade, $0.40 spread, on 1-second bars; stops and trails fill at their level, without slippage. The whitelist is refit every week on earlier trades only, but the settings were chosen on this whole period. Same dates as the FVG book map. Canonical trail: shorts trail 2 ATR or half of the open profit, whichever is closer, from 1 ATR; longs give back 25% of the open profit from $10. HVN: a high-volume price area; targets sit at the 1st to 3rd one ahead, stops behind the nearest one behind the entry. Contra-close: once open shorts were entered on average this far above open longs, the matching sizes are closed against each other. Size by stop: each trade is sized so that its stop loses the same amount (a stop under $2 counts as $2); lots are then the average size. Contra-close matches sizes, so there it can end trades at other moments than at fixed size; otherwise the trades are the same. Volatility state: the volatility of the last hour, 4 hours and day, each against its own usual level at that time of day, averaged; it turns volatile at 22% above usual and calm again below usual, and a trade is taken only if the state fits when its order fills. Nothing is fitted or forecast. It starts in April 2024. Tested without the old volatility gate, with every exit and caps 5 and 20; the whitelist is relearned on the trades of that state. Decision trees (filter Runs or Decision tree): own settings per branch, each branch a run that is also on the map; up to 12 settings per branch of a two-branch tree and 4 of a four-branch one, ranked on Sharpe there, Sharpe over all trades and skill inside the branch. They are judged among themselves, because picking per branch fits the past better by luck alone. Edge against the regime looks at each trade's own stop, target and trail, without contra-close. Ruin is the chance within one year, counting losses on open trades.")
     export('sniper_engine', ROOT / 'bt' / 'recipes.json')
     for r in T.itertuples():
         print(f'{r.label}: {r.title}\n   {r.n} trades, {r.wr:.0%} wins, net {r.net:,.0f}, DD {r.dd:,.0f}, net/DD {r.net_dd:.1f}, ruin {r.ruin1000:.1%}/{r.ruin2000:.1%}/{r.ruin3000:.1%}\n   why: {r.why}\n   watch: {r.watch}')

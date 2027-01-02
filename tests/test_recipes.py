@@ -27,8 +27,12 @@ def test_canonical_name_is_the_file(monkeypatch):
 
 def test_every_name(monkeypatch):
     base = values(config(monkeypatch, ''))
-    for n in recipes.names():
-        assert set(recipes.constants(n)) <= set(base), n
+    for n, s in recipes.names().items():
+        if {'Size by stop', 'Volatility state', 'Decision tree'} & set(s):  # only the strategy map's replay has these so far
+            with pytest.raises(ValueError, match='Size by stop|Volatility state|Decision tree'):
+                recipes.constants(n)
+        else:
+            assert set(recipes.constants(n)) <= set(base), n
 
 
 def test_settings_reach_the_builders(monkeypatch):
